@@ -82,16 +82,23 @@ export default function TShirtPreview({
 
     return (
         <div
-            className="relative mx-auto w-full"
-            style={{ maxWidth: 420 }}
+            className="relative mx-auto w-full overflow-hidden"
+            style={{ maxWidth: 420, aspectRatio: "1 / 1" }}
         >
-            {/* T-Shirt mockup image */}
-            <img
-                src={MOCKUPS[color] ?? MOCKUPS.White}
-                alt={`${color} T-Shirt`}
-                className="h-auto w-full select-none"
-                draggable={false}
-            />
+            {/* Render both mockups stacked; toggle with opacity and adjust scaling */}
+            {Object.entries(MOCKUPS).map(([key, src]) => (
+                <img
+                    key={key}
+                    src={src}
+                    alt={`${key} T-Shirt`}
+                    className="absolute inset-0 h-full w-full select-none object-contain transition-opacity duration-200"
+                    style={{
+                        opacity: color === key ? 1 : 0,
+                        transform: key === "Black" ? "scale(1.16) translateY(1.2%)" : "none",
+                    }}
+                    draggable={false}
+                />
+            ))}
 
             {/* Invisible printable area bounding box */}
             <div

@@ -2,74 +2,70 @@ import { NextResponse } from "next/server";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/prisma";
 
+// ── GET /api/profile ──────────────────────────────────────────────────────────
 export async function GET() {
-    try {
-        const { userId } = await auth();
-        
-        if (!userId) {
-            return new NextResponse("Unauthorized", { status: 401 });
-        }
+    const { userId } = await auth();
+    if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-        let user = await prisma.user.findUnique({
+    try {
+        const clerkUser = await currentUser();
+        const email = clerkUser?.emailAddresses[0]?.emailAddress ?? null;
+
+        // Guarantee the user row exists (safe for first-time visitors)
+        const user = await prisma.user.upsert({
             where: { clerkId: userId },
+            update: {},
+            create: { clerkId: userId, email },
         });
 
-        // If user doesn't have an email in DB, try to fetch from Clerk
-        if (user && !user.email) {
-            const clerkUser = await currentUser();
-            const email = clerkUser?.emailAddresses[0]?.emailAddress;
-            if (email) {
-                user = await prisma.user.update({
-                    where: { id: user.id },
-                    data: { email },
-                });
-            }
-        }
-
-        if (!user) {
-            // Create user if not exists (fail-safe)
-            const clerkUser = await currentUser();
-            const email = clerkUser?.emailAddresses[0]?.emailAddress;
-
-            user = await prisma.user.create({
-                data: { clerkId: userId, email },
-            });
-        }
-
-        return NextResponse.json(user);
-    } catch (error) {
-        console.error("[PROFILE_GET]", error);
-        return new NextResponse("Internal Error", { status: 500 });
+        // Always return the Clerk email alongside the DB row
+        return NextResponse.json({ ...user, email: email ?? user.email });
+    } catch (err) {
+        console.error("[PROFILE_GET]", err);
+        return NextResponse.json({ error: "Failed to load profile" }, { status: 500 });
     }
 }
 
+// ── PUT /api/profile ──────────────────────────────────────────────────────────
 export async function PUT(req: Request) {
+    const { userId } = await auth();
+    if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
     try {
-        const { userId } = await auth();
-        
-        if (!userId) {
-            return new NextResponse("Unauthorized", { status: 401 });
+        const { name, phone, addressLine1, city, state, pincode } = await req.json();
+
+        if (phone && !/^\d{10}$/.test(String(phone).trim())) {
+            return NextResponse.json({ error: "Phone must be exactly 10 digits." }, { status: 422 });
+        }
+        if (pincode && !/^\d{6}$/.test(String(pincode).trim())) {
+            return NextResponse.json({ error: "Pincode must be exactly 6 digits." }, { status: 422 });
         }
 
-        const body = await req.json();
-        const { email, name, phone, addressLine1, city, state, pincode } = body;
-
-        const user = await prisma.user.update({
+        // upsert so save never fails even if GET was somehow skipped
+        const user = await prisma.user.upsert({
             where: { clerkId: userId },
-            data: {
-                email,
-                name,
-                phone,
-                addressLine1,
-                city,
-                state,
-                pincode,
+            create: {
+                clerkId: userId,
+                name:         name?.trim()         || null,
+                phone:        phone?.trim()        || null,
+                addressLine1: addressLine1?.trim() || null,
+                city:         city?.trim()         || null,
+                state:        state?.trim()        || null,
+                pincode:      pincode?.trim()      || null,
+            },
+            update: {
+                name:         name?.trim()         || null,
+                phone:        phone?.trim()        || null,
+                addressLine1: addressLine1?.trim() || null,
+                city:         city?.trim()         || null,
+                state:        state?.trim()        || null,
+                pincode:      pincode?.trim()      || null,
             },
         });
 
         return NextResponse.json(user);
-    } catch (error) {
-        console.error("[PROFILE_PUT]", error);
-        return new NextResponse("Internal Error", { status: 500 });
+    } catch (err) {
+        console.error("[PROFILE_PUT]", err);
+        return NextResponse.json({ error: "Failed to save profile" }, { status: 500 });
     }
 }

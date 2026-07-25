@@ -1,4 +1,65 @@
-import { SignInButton, SignUpButton } from "@clerk/nextjs";
+"use client";
+
+import { useUser, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
+import { useRouter } from "next/navigation";
+
+function CtaButton({ label }: { label: string }) {
+  const { isSignedIn } = useUser();
+  const router = useRouter();
+
+  if (isSignedIn) {
+    return (
+      <button
+        onClick={() => router.push("/studio")}
+        className="w-full rounded-xl bg-black px-8 py-3.5 text-sm font-semibold text-white shadow-lg shadow-black/10 transition hover:bg-gray-800 hover:shadow-xl sm:w-auto"
+      >
+        {label}
+      </button>
+    );
+  }
+
+  return (
+    <SignUpButton mode="redirect" fallbackRedirectUrl="/studio" forceRedirectUrl="/studio">
+      <button className="w-full rounded-xl bg-black px-8 py-3.5 text-sm font-semibold text-white shadow-lg shadow-black/10 transition hover:bg-gray-800 hover:shadow-xl sm:w-auto">
+        {label}
+      </button>
+    </SignUpButton>
+  );
+}
+
+function NavActions() {
+  const { isSignedIn } = useUser();
+  const router = useRouter();
+
+  if (isSignedIn) {
+    return (
+      <div className="flex items-center gap-3">
+        <button
+          onClick={() => router.push("/studio")}
+          className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white transition hover:bg-gray-800"
+        >
+          Open Studio
+        </button>
+        <UserButton />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-3">
+      <SignInButton mode="redirect" fallbackRedirectUrl="/studio">
+        <button className="rounded-lg px-4 py-2 text-sm font-medium text-gray-600 transition hover:text-black">
+          Sign In
+        </button>
+      </SignInButton>
+      <SignUpButton mode="redirect" fallbackRedirectUrl="/studio" forceRedirectUrl="/studio">
+        <button className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white transition hover:bg-gray-800">
+          Get Started
+        </button>
+      </SignUpButton>
+    </div>
+  );
+}
 
 export default function Home() {
   return (
@@ -6,21 +67,8 @@ export default function Home() {
       {/* ── Nav ── */}
       <nav className="sticky top-0 z-40 border-b border-gray-100 bg-white/80 backdrop-blur-md">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
-          <span className="text-lg font-bold tracking-tight">
-            WearMyIdea
-          </span>
-          <div className="flex items-center gap-3">
-            <SignInButton mode="redirect">
-              <button className="rounded-lg px-4 py-2 text-sm font-medium text-gray-600 transition hover:text-black">
-                Sign In
-              </button>
-            </SignInButton>
-            <SignUpButton mode="redirect">
-              <button className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white transition hover:bg-gray-800">
-                Get Started
-              </button>
-            </SignUpButton>
-          </div>
+          <span className="text-lg font-bold tracking-tight">WearMyIdea</span>
+          <NavActions />
         </div>
       </nav>
 
@@ -44,11 +92,7 @@ export default function Home() {
         </p>
 
         <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
-          <SignUpButton mode="redirect">
-            <button className="w-full rounded-xl bg-black px-8 py-3.5 text-sm font-semibold text-white shadow-lg shadow-black/10 transition hover:bg-gray-800 hover:shadow-xl sm:w-auto">
-              Start Designing →
-            </button>
-          </SignUpButton>
+          <CtaButton label="Start Designing →" />
           <a
             href="#how-it-works"
             className="w-full rounded-xl border border-gray-200 px-8 py-3.5 text-center text-sm font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 sm:w-auto"

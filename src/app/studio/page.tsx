@@ -315,21 +315,21 @@ export default function StudioPage() {
             {/* ── Nav ── */}
             <nav className="sticky top-0 z-40 border-b border-gray-100 bg-white/80 backdrop-blur-md">
                 <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-3">
-                    <Link href="/dashboard" className="text-lg font-bold tracking-tight">
+                    <Link href="/studio" className="text-lg font-bold tracking-tight">
                         WearMyIdea
                     </Link>
                     <div className="flex items-center gap-6">
-                        <Link
-                            href="/dashboard"
-                            className="text-sm font-medium text-gray-500 transition hover:text-gray-900"
-                        >
-                            Dashboard
-                        </Link>
                         <Link
                             href="/studio"
                             className="text-sm font-medium text-gray-900"
                         >
                             Studio
+                        </Link>
+                        <Link
+                            href="/orders"
+                            className="text-sm font-medium text-gray-500 transition hover:text-gray-900"
+                        >
+                            My Orders
                         </Link>
                         <Link
                             href="/profile"
