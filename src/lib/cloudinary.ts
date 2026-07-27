@@ -18,23 +18,64 @@ cloudinary.config({
  * WHY fetch() instead of axios:
  *   fetch() is built into Node 18+ (used by Next.js 14+), no extra dep needed.
  */
-export async function uploadImageFromUrl(imageUrl: string): Promise<string> {
-    console.log("Fetching image from Pollinations…");
+export async function uploadImageFromUrl(
+    imageUrl: string | string[],
+    fallbackUrl?: string
+): Promise<string> {
+    const urlsToTry: string[] = Array.isArray(imageUrl)
+        ? [...imageUrl]
+        : [imageUrl];
 
-    // Pollinations can take up to ~30 s to generate. Wait up to 90 s.
-    const response = await fetch(imageUrl, {
-        signal: AbortSignal.timeout(90_000),
-        headers: {
-            // Mimic a real browser to avoid bot-blocking by Pollinations CDN
-            "User-Agent":
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            Accept: "image/webp,image/png,image/*,*/*",
-        },
-    });
+    if (fallbackUrl && !urlsToTry.includes(fallbackUrl)) {
+        urlsToTry.push(fallbackUrl);
+    }
 
-    if (!response.ok) {
-        throw new Error(
-            `Pollinations returned ${response.status} ${response.statusText} for URL: ${imageUrl}`
+    let lastError: Error | null = null;
+    let response: Response | null = null;
+
+    for (const url of urlsToTry) {
+        try {
+            const seedMatch = url.match(/[?&]seed=([^&]+)/);
+            if (seedMatch) {
+                const seedVal = Number(seedMatch[1]);
+                console.log(
+                    `[Pollinations Fetch] Attempting image download (Seed: ${seedVal}, Valid <= 2147483647: ${seedVal <= 2147483647}) from URL: ${url}`
+                );
+            } else {
+                console.log(`Attempting image download from: ${url}`);
+            }
+            const res = await fetch(url, {
+                signal: AbortSignal.timeout(60_000),
+                headers: {
+                    "User-Agent":
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                    Accept: "image/webp,image/png,image/*,*/*",
+                },
+            });
+
+            if (res.ok) {
+                response = res;
+                console.log("Successfully fetched image from Pollinations.");
+                break;
+            } else {
+                console.warn(
+                    `Image fetch failed (${res.status} ${res.statusText}). Trying next fallback...`
+                );
+                lastError = new Error(
+                    `Pollinations returned ${res.status} ${res.statusText}`
+                );
+            }
+        } catch (error) {
+            console.warn(`Fetch error for URL (${url}):`, error);
+            lastError =
+                error instanceof Error ? error : new Error("Fetch failed");
+        }
+    }
+
+    if (!response || !response.ok) {
+        throw (
+            lastError ||
+            new Error("All attempts to download generated image failed.")
         );
     }
 

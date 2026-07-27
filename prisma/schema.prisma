@@ -42,6 +42,8 @@ model Design {
 model Order {
   id                String   @id @default(cuid())
 
+  userId            String?
+
   designId          String
   design            Design @relation(fields: [designId], references: [id])
 

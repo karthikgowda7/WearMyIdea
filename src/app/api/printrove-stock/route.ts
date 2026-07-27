@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { auth } from "@clerk/nextjs/server";
 import { getPrintroveToken } from "@/lib/printrove";
 
 /** Minimal stock shape returned to the frontend. */
@@ -38,10 +39,16 @@ function parseColorSize(name: string): { color: string; size: string } | null {
  */
 export async function GET() {
     try {
-        /* 1. Authenticate */
+        /* 1. Require a signed-in user to prevent abuse of Printrove credentials */
+        const { userId } = await auth();
+        if (!userId) {
+            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        }
+
+        /* 2. Authenticate with Printrove */
         const { access_token: token } = await getPrintroveToken();
 
-        /* 2. Fetch catalog product variants */
+        /* 3. Fetch catalog product variants */
         const catalogRes = await fetch(
             "https://api.printrove.com/api/external/categories/25/products/460",
             {
@@ -65,34 +72,40 @@ export async function GET() {
 
         const catalog = await catalogRes.json();
 
-        /* 3. Extract child products from the response.
-         *    The Printrove catalog response shape is:
-         *    { data: [ { id, name, is_active, in_stock, ... } ] }
-         *    or sometimes nested differently. We handle both. */
-        const children: Array<{
+        /* 4. Extract child products from the response.
+         *    The Printrove API returns: { status: "success", product: { id, name, children: [...] } }
+         *    Log the top-level shape once for debugging, then resolve the correct path. */
+        console.log(
+            "[printrove-stock] response top-level keys:",
+            Object.keys(catalog ?? {})
+        );
+
+        type PrintroveChild = {
             id: number;
             name?: string;
             is_active?: boolean;
             in_stock?: boolean;
             stock_status?: string;
-        }> =
+        };
+
+        const children: PrintroveChild[] =
+            // Actual Printrove shape: { status, product: { children: [...] } }
+            catalog?.product?.children ??
+            // Legacy / alternative shapes kept as fallbacks
+            catalog?.data?.children ??
             catalog?.data ??
-            catalog?.data?.variants ??
             catalog?.variants ??
-            catalog?.data?.products ??
             [];
 
         if (!Array.isArray(children) || children.length === 0) {
             console.warn(
-                "[printrove-stock] No child products found in response. Keys:",
-                Object.keys(catalog ?? {}),
-                "data keys:",
-                catalog?.data ? Object.keys(catalog.data) : "N/A"
+                "[printrove-stock] No child products found. product keys:",
+                catalog?.product ? Object.keys(catalog.product) : "N/A"
             );
             return NextResponse.json(allInStockFallback());
         }
 
-        /* 4. Parse each child to determine color, size, and stock. */
+        /* 5. Parse each child to determine color, size, and stock. */
         const stock: StockEntry[] = [];
 
         for (const child of children) {

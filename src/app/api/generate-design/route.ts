@@ -78,9 +78,14 @@ export async function POST(req: Request) {
             );
         }
 
-        const enhancedResponse = await ai.models.generateContent({
-            model: "gemini-2.5-flash",
-            contents: `
+        const modelsToTry = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite"];
+        let enhancedPrompt = prompt;
+
+        for (const model of modelsToTry) {
+            try {
+                const enhancedResponse = await ai.models.generateContent({
+                    model,
+                    contents: `
 You are an expert t-shirt design prompt engineer.
 
 Your task is to EXPAND the user's idea, not replace it.
@@ -95,10 +100,16 @@ Rules:
 User idea:
 ${prompt}
 `,
-        });
+                });
 
-        const enhancedPrompt =
-            enhancedResponse.text ?? prompt;
+                if (enhancedResponse.text?.trim()) {
+                    enhancedPrompt = enhancedResponse.text.trim();
+                    break;
+                }
+            } catch (err) {
+                console.warn(`Gemini generation warning with model ${model}:`, err instanceof Error ? err.message : err);
+            }
+        }
 
         const MAX_PROMPT_CHARS = 300;
 
@@ -115,15 +126,32 @@ ${prompt}
                     : trimmed
             ).trim();
 
-        const pollinationsUrl =
-            `https://image.pollinations.ai/prompt/${encodeURIComponent(
-                safePrompt
-            )}` +
-            `?width=1024&height=1024&nologo=true&model=flux&seed=${Date.now()}`;
+        // Sanitize prompt: remove newlines/tabs and collapse multiple spaces
+        const cleanPrompt = safePrompt
+            .replace(/[\r\n\t]+/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+
+        const encodedPrompt = encodeURIComponent(cleanPrompt);
+        const shortEncodedPrompt = encodeURIComponent(cleanPrompt.slice(0, 150).trim());
+        // Pollinations requires a valid signed 32-bit integer for the seed parameter (<= 2147483647).
+        // Using Date.now() produced an oversized 13-digit number causing 400 validation failures.
+        const seed = Math.floor(Math.random() * 2147483647);
+        console.log(`[Pollinations] Generated valid 32-bit integer seed: ${seed} (Valid <= 2147483647: ${seed <= 2147483647})`);
+
+        // Try high-speed, high-availability model (turbo) first to prevent 500 server queue timeouts,
+        // then fallback to standard flux, default parameters, and reduced resolution/prompt safety nets.
+        // All candidate URLs reuse the EXACT SAME valid deterministic seed across retries.
+        const pollinationsUrls = [
+            `https://image.pollinations.ai/prompt/${encodedPrompt}?width=1024&height=1024&nologo=true&model=turbo&seed=${seed}`,
+            `https://image.pollinations.ai/prompt/${encodedPrompt}?width=1024&height=1024&nologo=true&model=flux&seed=${seed}`,
+            `https://image.pollinations.ai/prompt/${encodedPrompt}?width=1024&height=1024&nologo=true&seed=${seed}`,
+            `https://image.pollinations.ai/prompt/${shortEncodedPrompt}?width=768&height=768&nologo=true&model=turbo&seed=${seed}`,
+        ];
 
         const cloudinaryUrl =
             await uploadImageFromUrl(
-                pollinationsUrl
+                pollinationsUrls
             );
 
         const design =
@@ -143,13 +171,14 @@ ${prompt}
             error
         );
 
+        const message =
+            error instanceof Error
+                ? error.message
+                : "Failed to generate design";
+
         return NextResponse.json(
-            {
-                error: "Failed to generate design",
-            },
-            {
-                status: 500,
-            }
+            { error: message },
+            { status: 500 }
         );
     }
 }
@@ -199,15 +228,26 @@ export async function DELETE(req: Request) {
             );
         }
 
-        await prisma.design.delete({
-            where: {
-                id: designId,
-            },
+        // Prevent deletion if any orders reference this design.
+        // Deleting would cause a foreign key constraint error in the database.
+        const linkedOrderCount = await prisma.order.count({
+            where: { designId },
         });
 
-        return NextResponse.json({
-            success: true,
+        if (linkedOrderCount > 0) {
+            return NextResponse.json(
+                {
+                    error: "Cannot delete — this design has existing orders linked to it.",
+                },
+                { status: 409 }
+            );
+        }
+
+        await prisma.design.delete({
+            where: { id: designId },
         });
+
+        return NextResponse.json({ success: true });
     } catch (error) {
         console.error(error);
 

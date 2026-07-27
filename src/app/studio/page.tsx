@@ -101,9 +101,14 @@ export default function StudioPage() {
             setDesignsLoading(true);
             const response = await fetch("/api/generate-design");
             const data = await response.json();
-            setDesigns(data);
+            if (response.ok && Array.isArray(data)) {
+                setDesigns(data);
+            } else {
+                setDesigns([]);
+            }
         } catch (error) {
             console.error(error);
+            setDesigns([]);
         } finally {
             setDesignsLoading(false);
         }
@@ -120,7 +125,13 @@ export default function StudioPage() {
                 body: JSON.stringify({ prompt }),
             });
 
-            await response.json();
+            const data = await response.json();
+
+            if (!response.ok) {
+                showNotification("error", data?.error || "Failed to generate design.");
+                return;
+            }
+
             await loadDesigns();
             setPrompt("");
         } catch (error) {
