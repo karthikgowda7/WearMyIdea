@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
+import OrderMockupModal from "@/components/OrderMockupModal";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface OrderItem {
@@ -67,6 +68,88 @@ function StatusBadge({ status }: { status: string }) {
     );
 }
 
+// ── Order Progress Tracker ───────────────────────────────────────────────────
+function OrderProgressTracker({
+    status,
+    trackingNumber,
+}: {
+    status: string;
+    trackingNumber?: string;
+}) {
+    if (status === "FULFILLMENT_FAILED") return null;
+
+    let currentStep = 1;
+    if (status === "PROCESSING") currentStep = 2;
+    if (status === "SHIPPED") currentStep = 3;
+    if (status === "DELIVERED") currentStep = 4;
+
+    const steps = [
+        { label: "Order Placed", desc: "Payment Confirmed" },
+        { label: "Printing & Production", desc: "Printrove Fulfilling" },
+        { label: "Dispatched", desc: trackingNumber ? `AWB: ${trackingNumber}` : "In Transit" },
+        { label: "Delivered", desc: "Package Received" },
+    ];
+
+    return (
+        <div className="border-t border-gray-100 bg-gray-50/50 px-6 py-4">
+            <div className="flex items-center justify-between">
+                {steps.map((step, idx) => {
+                    const stepNum = idx + 1;
+                    const isPassed = stepNum < currentStep;
+                    const isCurrent = stepNum === currentStep;
+
+                    return (
+                        <div
+                            key={step.label}
+                            className="relative flex flex-1 flex-col items-center text-center"
+                        >
+                            {/* Connecting Line */}
+                            {idx > 0 && (
+                                <div
+                                    className={`absolute left-[-50%] top-3.5 h-[2px] w-full -translate-y-1/2 ${
+                                        stepNum <= currentStep
+                                            ? "bg-emerald-500"
+                                            : "bg-gray-200"
+                                    }`}
+                                />
+                            )}
+
+                            {/* Circle Indicator */}
+                            <div
+                                className={`relative z-10 flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold transition-all ${
+                                    isPassed
+                                        ? "bg-emerald-500 text-white"
+                                        : isCurrent
+                                          ? "bg-black text-white ring-4 ring-black/10"
+                                          : "bg-gray-200 text-gray-400"
+                                }`}
+                            >
+                                {isPassed ? "✓" : stepNum}
+                            </div>
+
+                            {/* Label */}
+                            <span
+                                className={`mt-2 text-xs font-semibold ${
+                                    isCurrent
+                                        ? "text-gray-900"
+                                        : isPassed
+                                          ? "text-emerald-700"
+                                          : "text-gray-400"
+                                }`}
+                            >
+                                {step.label}
+                            </span>
+                            <span className="hidden text-[11px] text-gray-500 sm:inline">
+                                {step.desc}
+                            </span>
+                        </div>
+                    );
+                })}
+            </div>
+        </div>
+    );
+}
+
 // ── Orders Page ───────────────────────────────────────────────────────────────
 export default function OrdersPage() {
     const [orders, setOrders] = useState<OrderItem[]>([]);
@@ -77,6 +160,15 @@ export default function OrdersPage() {
         type: "success" | "error";
         text: string;
     } | null>(null);
+
+    // Mockup modal state
+    const [selectedMockupOrder, setSelectedMockupOrder] = useState<OrderItem | null>(null);
+    const [isModalOpen, setIsModalOpen] = useState(false);
+
+    function handleOpenMockup(order: OrderItem) {
+        setSelectedMockupOrder(order);
+        setIsModalOpen(true);
+    }
 
     useEffect(() => {
         fetchOrders();
@@ -193,7 +285,7 @@ export default function OrdersPage() {
                 <div className="mb-8">
                     <h1 className="text-2xl font-bold tracking-tight text-gray-900">My Orders</h1>
                     <p className="mt-1 text-sm text-gray-500">
-                        Track your print-on-demand custom apparel orders and production status.
+                        Track your print-on-demand custom apparel orders and preview production mockups.
                     </p>
                 </div>
 
@@ -231,19 +323,28 @@ export default function OrdersPage() {
                                 <div className="flex flex-col gap-6 p-6 sm:flex-row sm:items-center sm:justify-between">
                                     {/* Left: Design Thumbnail & Details */}
                                     <div className="flex items-start gap-4 sm:items-center">
-                                        <div className="h-20 w-20 flex-shrink-0 overflow-hidden rounded-lg border border-gray-100 bg-gray-50">
+                                        <button
+                                            onClick={() => handleOpenMockup(order)}
+                                            className="group relative h-20 w-20 flex-shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-gray-50 text-left transition hover:border-gray-400 focus:outline-none"
+                                            title="Click to view T-Shirt Mockup"
+                                        >
                                             {order.design?.imageUrl ? (
-                                                <img
-                                                    src={order.design.imageUrl}
-                                                    alt="Design artwork"
-                                                    className="h-full w-full object-cover"
-                                                />
+                                                <>
+                                                    <img
+                                                        src={order.design.imageUrl}
+                                                        alt="Design artwork"
+                                                        className="h-full w-full object-cover transition group-hover:scale-105"
+                                                    />
+                                                    <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 backdrop-blur-[1px] transition group-hover:opacity-100">
+                                                        <span className="text-[10px] font-bold text-white">👁️ Preview</span>
+                                                    </div>
+                                                </>
                                             ) : (
                                                 <div className="flex h-full w-full items-center justify-center text-xs text-gray-400">
                                                     No Image
                                                 </div>
                                             )}
-                                        </div>
+                                        </button>
 
                                         <div>
                                             <div className="flex items-center gap-2 text-xs text-gray-400">
@@ -264,7 +365,7 @@ export default function OrdersPage() {
                                         </div>
                                     </div>
 
-                                    {/* Right: Status & Price */}
+                                    {/* Right: Status, Price & Preview Button */}
                                     <div className="flex flex-row items-center justify-between gap-6 border-t border-gray-100 pt-4 sm:flex-col sm:items-end sm:border-0 sm:pt-0">
                                         <div className="text-right">
                                             <span className="block text-base font-bold text-gray-900">
@@ -272,16 +373,28 @@ export default function OrdersPage() {
                                             </span>
                                         </div>
 
-                                        <div className="flex flex-col items-end gap-1">
+                                        <div className="flex flex-col items-end gap-1.5">
                                             <StatusBadge status={order.status} />
                                             {order.trackingNumber && (
-                                                <span className="mt-1 text-xs font-semibold text-gray-900">
+                                                <span className="mt-0.5 text-xs font-semibold text-gray-900">
                                                     Tracking: <span className="font-mono text-blue-600">{order.trackingNumber}</span>
                                                 </span>
                                             )}
+                                            <button
+                                                onClick={() => handleOpenMockup(order)}
+                                                className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-800 shadow-sm transition hover:bg-gray-50 hover:text-black hover:border-gray-300"
+                                            >
+                                                <span>👕</span> Preview T-Shirt
+                                            </button>
                                         </div>
                                     </div>
                                 </div>
+
+                                {/* ── Order Progress Stepper ── */}
+                                <OrderProgressTracker
+                                    status={order.status}
+                                    trackingNumber={order.trackingNumber}
+                                />
 
                                 {/* ── Fulfillment error banner ── */}
                                 {order.status === "FULFILLMENT_FAILED" && (
@@ -321,6 +434,14 @@ export default function OrdersPage() {
                     </div>
                 )}
             </div>
+
+            {/* ── Production Mockup Preview Modal ── */}
+            <OrderMockupModal
+                isOpen={isModalOpen}
+                onClose={() => setIsModalOpen(false)}
+                order={selectedMockupOrder}
+            />
         </main>
     );
 }
+

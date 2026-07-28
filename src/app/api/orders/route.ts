@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/prisma";
+import { getPrintroveToken, getPrintroveOrderDetails } from "@/lib/printrove";
 
 /**
  * GET /api/orders
  * Fetches all order history for the currently authenticated user,
  * including design thumbnail and prompt details.
+ * Also syncs live status & tracking details from Printrove.
  */
 export async function GET() {
     try {
@@ -45,6 +47,84 @@ export async function GET() {
             },
         });
 
+        // Sync live Printrove status for active orders
+        try {
+            const activeOrders = orders.filter(
+                (o) =>
+                    o.printroveOrderId &&
+                    o.status !== "DELIVERED" &&
+                    o.status !== "FULFILLMENT_FAILED"
+            );
+
+            if (activeOrders.length > 0) {
+                const token = await getPrintroveToken();
+
+                for (const order of activeOrders) {
+                    if (!order.printroveOrderId) continue;
+                    const pOrder = await getPrintroveOrderDetails(
+                        token,
+                        order.printroveOrderId
+                    );
+                    if (pOrder) {
+                        const rawStatus = (
+                            pOrder.status ||
+                            pOrder.state ||
+                            ""
+                        )
+                            .toString()
+                            .toUpperCase();
+                        const trackingNum =
+                            pOrder.tracking_number ||
+                            pOrder.awb_number ||
+                            pOrder.tracking_code ||
+                            null;
+
+                        let newStatus = order.status;
+                        if (rawStatus.includes("DELIVER")) {
+                            newStatus = "DELIVERED";
+                        } else if (
+                            rawStatus.includes("SHIP") ||
+                            rawStatus.includes("DISPATCH") ||
+                            trackingNum
+                        ) {
+                            newStatus = "SHIPPED";
+                        } else if (
+                            rawStatus.includes("PROCESS") ||
+                            rawStatus.includes("PRINT") ||
+                            rawStatus.includes("ACCEPTED")
+                        ) {
+                            newStatus = "PROCESSING";
+                        }
+
+                        if (
+                            newStatus !== order.status ||
+                            (trackingNum &&
+                                trackingNum !== order.trackingNumber)
+                        ) {
+                            await prisma.order.update({
+                                where: { id: order.id },
+                                data: {
+                                    status: newStatus,
+                                    printroveStatus:
+                                        rawStatus || newStatus,
+                                    trackingNumber:
+                                        trackingNum ||
+                                        order.trackingNumber,
+                                },
+                            });
+                            order.status = newStatus;
+                            order.printroveStatus =
+                                rawStatus || newStatus;
+                            if (trackingNum)
+                                order.trackingNumber = trackingNum;
+                        }
+                    }
+                }
+            }
+        } catch (syncErr) {
+            console.error("[Orders Sync Error]", syncErr);
+        }
+
         return NextResponse.json(orders);
     } catch (error) {
         console.error("[ORDERS_GET]", error);
@@ -54,3 +134,4 @@ export async function GET() {
         );
     }
 }
+

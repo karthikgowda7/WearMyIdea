@@ -209,3 +209,34 @@ export async function createPrintroveOrder(
 
     return data;
 }
+
+// ── Order status sync ──────────────────────────────────────────────────────
+
+/** Fetch live order status and tracking info from Printrove. */
+export async function getPrintroveOrderDetails(
+    token: string,
+    printroveOrderId: string
+) {
+    try {
+        const response = await fetch(
+            `https://api.printrove.com/api/external/orders/${printroveOrderId}`,
+            {
+                method: "GET",
+                headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                    Accept: "application/json",
+                },
+            }
+        );
+
+        if (!response.ok) return null;
+
+        const data = await response.json();
+        const orderData = data?.data ?? data?.order ?? data;
+        return orderData;
+    } catch (err) {
+        console.error("[Printrove fetch order details error]", err);
+        return null;
+    }
+}
