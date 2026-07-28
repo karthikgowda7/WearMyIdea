@@ -34,7 +34,9 @@ model Design {
   userId         String
   user           User @relation(fields: [userId], references: [id])
 
-  orders         Order[]
+  orders         Order[] @relation("OrderPrimaryDesign")
+  frontOrders    Order[] @relation("OrderFrontDesign")
+  backOrders     Order[] @relation("OrderBackDesign")
 
   createdAt      DateTime @default(now())
 }
@@ -45,7 +47,16 @@ model Order {
   userId            String?
 
   designId          String
-  design            Design @relation(fields: [designId], references: [id])
+  design            Design @relation("OrderPrimaryDesign", fields: [designId], references: [id])
+
+  frontDesignId     String?
+  frontDesign       Design? @relation("OrderFrontDesign", fields: [frontDesignId], references: [id])
+
+  backDesignId      String?
+  backDesign        Design? @relation("OrderBackDesign", fields: [backDesignId], references: [id])
+
+  frontDimensions   Json?
+  backDimensions    Json?
 
   razorpayOrderId   String
   razorpayPaymentId String
@@ -64,10 +75,12 @@ model Order {
   state             String?
   pincode           String?
   
-  printroveOrderId  String?
-  printroveDesignId Int?
-  trackingNumber    String?
-  fulfillmentError  String?
+  printroveOrderId       String?
+  printroveDesignId      Int?
+  printroveFrontDesignId Int?
+  printroveBackDesignId  Int?
+  trackingNumber         String?
+  fulfillmentError       String?
 
   color             String?
   size              String?

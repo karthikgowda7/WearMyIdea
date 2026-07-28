@@ -41,6 +41,18 @@ export async function GET() {
                         imageUrl: true,
                     },
                 },
+                frontDesign: {
+                    select: {
+                        prompt: true,
+                        imageUrl: true,
+                    },
+                },
+                backDesign: {
+                    select: {
+                        prompt: true,
+                        imageUrl: true,
+                    },
+                },
             },
             orderBy: {
                 createdAt: "desc",

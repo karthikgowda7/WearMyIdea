@@ -17,6 +17,10 @@ interface OrderMockupModalProps {
             prompt: string;
             imageUrl?: string;
         };
+        frontDesign?: { prompt: string; imageUrl?: string } | null;
+        backDesign?: { prompt: string; imageUrl?: string } | null;
+        frontDimensions?: any;
+        backDimensions?: any;
     } | null;
 }
 
@@ -31,6 +35,7 @@ export default function OrderMockupModal({
     order,
 }: OrderMockupModalProps) {
     const [selectedColor, setSelectedColor] = useState<string>("Black");
+    const [activeSide, setActiveSide] = useState<"front" | "back">("front");
 
     useEffect(() => {
         if (order?.color) {
@@ -54,11 +59,27 @@ export default function OrderMockupModal({
     const mockupSrc = MOCKUPS[selectedColor] || MOCKUPS.Black;
     const isWhite = selectedColor === "White";
 
+    // Determine active side print dimensions and image
+    const isFront = activeSide === "front";
+    const sideDims = isFront
+        ? (order.frontDimensions || (!order.backDimensions ? { width: 4680, height: 5880, top: 0, left: 0 } : null))
+        : (order.backDimensions || null);
+    
+    const sideImage = isFront
+        ? (order.frontDesign?.imageUrl || order.design.imageUrl)
+        : (order.backDesign?.imageUrl || (order.backDimensions ? order.design.imageUrl : null));
+
+    // Calculate percentage positioning inside the chest print bounding area
+    const widthPercent = sideDims ? Math.min(100, Math.max(10, Math.round((sideDims.width / 4680) * 100))) : 100;
+    const heightPercent = sideDims ? Math.min(100, Math.max(10, Math.round((sideDims.height / 5880) * 100))) : 100;
+    const leftPercent = sideDims ? Math.min(90, Math.max(0, Math.round((sideDims.left / 4680) * 100))) : 0;
+    const topPercent = sideDims ? Math.min(90, Math.max(0, Math.round((sideDims.top / 5880) * 100))) : 0;
+
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 animate-fadeIn">
             {/* Backdrop */}
             <div
-                className="fixed inset-0 bg-black/70 backdrop-blur-md transition-opacity"
+                className="fixed inset-0 bg-black/75 backdrop-blur-md transition-opacity"
                 onClick={onClose}
             />
 
@@ -75,7 +96,7 @@ export default function OrderMockupModal({
                                 Production T-Shirt Mockup Preview
                             </h3>
                             <p className="text-xs text-gray-500 font-mono">
-                                Order #{order.id.slice(-8).toUpperCase()}
+                                Order #{order.id.slice(-8).toUpperCase()} · ₹{order.amount}
                             </p>
                         </div>
                     </div>
@@ -91,12 +112,32 @@ export default function OrderMockupModal({
                 {/* Modal Body */}
                 <div className="grid grid-cols-1 md:grid-cols-2">
                     {/* Left Column: Interactive T-Shirt Mockup Canvas */}
-                    <div className="relative flex flex-col items-center justify-center border-b border-gray-100 bg-gradient-to-b from-gray-50 via-gray-100/50 to-gray-100 p-8 md:border-b-0 md:border-r">
+                    <div className="relative flex flex-col items-center justify-center border-b border-gray-100 bg-gradient-to-b from-gray-50 via-gray-100/50 to-gray-100 p-6 md:border-b-0 md:border-r">
+                        {/* Side Switcher Tabs */}
+                        <div className="mb-4 flex w-full max-w-[280px] rounded-full border border-gray-200 bg-white p-1 shadow-2xs">
+                            <button
+                                onClick={() => setActiveSide("front")}
+                                className={`flex-1 rounded-full py-1.5 text-xs font-bold transition ${
+                                    activeSide === "front" ? "bg-black text-white shadow-xs" : "text-gray-600 hover:text-black"
+                                }`}
+                            >
+                                Front View
+                            </button>
+                            <button
+                                onClick={() => setActiveSide("back")}
+                                className={`flex-1 rounded-full py-1.5 text-xs font-bold transition ${
+                                    activeSide === "back" ? "bg-black text-white shadow-xs" : "text-gray-600 hover:text-black"
+                                }`}
+                            >
+                                Back View
+                            </button>
+                        </div>
+
                         {/* Mockup Display Box */}
-                        <div className="relative aspect-square w-full max-w-[340px] overflow-hidden rounded-2xl border border-gray-200/60 bg-white shadow-md">
+                        <div className="relative aspect-square w-full max-w-[340px] overflow-hidden rounded-2xl border border-gray-200/60 bg-white shadow-md select-none">
                             <img
                                 src={mockupSrc}
-                                alt={`${selectedColor} T-Shirt Mockup`}
+                                alt={`${selectedColor} T-Shirt Mockup (${activeSide})`}
                                 className="h-full w-full select-none object-contain transition-transform duration-300"
                                 style={{
                                     transform:
@@ -106,34 +147,47 @@ export default function OrderMockupModal({
                                 }}
                             />
 
-                            {/* Chest Print Overlay */}
+                            {/* Chest Print Area & Scaled Artwork */}
                             <div
-                                className="absolute flex items-center justify-center"
+                                className="absolute"
                                 style={{
-                                    top: "26%",
-                                    left: "28%",
-                                    width: "44%",
-                                    height: "42%",
+                                    top: "24.5%",
+                                    left: "31.8%",
+                                    width: "36.4%",
+                                    height: "45.7%",
+                                    aspectRatio: "4680 / 5880",
                                 }}
                             >
-                                {order.design.imageUrl ? (
-                                    <img
-                                        src={order.design.imageUrl}
-                                        alt="Custom AI Artwork"
-                                        className={`max-h-full max-w-full object-contain ${
-                                            isWhite ? "mix-blend-multiply" : ""
-                                        }`}
-                                    />
+                                {sideDims && sideImage ? (
+                                    <div
+                                        className="absolute flex items-center justify-center transition-all duration-300"
+                                        style={{
+                                            left: `${leftPercent}%`,
+                                            top: `${topPercent}%`,
+                                            width: `${widthPercent}%`,
+                                            height: `${heightPercent}%`,
+                                        }}
+                                    >
+                                        <img
+                                            src={sideImage}
+                                            alt="Custom AI Artwork"
+                                            className={`h-full w-full object-contain ${
+                                                isWhite ? "mix-blend-multiply" : ""
+                                            }`}
+                                        />
+                                    </div>
                                 ) : (
-                                    <span className="text-xs text-gray-400">
-                                        No Artwork
-                                    </span>
+                                    <div className="flex h-full w-full items-center justify-center rounded-lg border border-dashed border-gray-300 bg-black/5 text-center backdrop-blur-[1px]">
+                                        <span className="text-[11px] font-bold text-gray-500">
+                                            🚫 Plain (No Print on {activeSide.toUpperCase()})
+                                        </span>
+                                    </div>
                                 )}
                             </div>
                         </div>
 
                         {/* Static Ordered Color Badge */}
-                        <div className="mt-5 flex items-center gap-2 rounded-full border border-gray-200 bg-white px-4 py-1.5 shadow-sm">
+                        <div className="mt-4 flex items-center gap-2 rounded-full border border-gray-200 bg-white px-4 py-1.5 shadow-xs">
                             <span className="text-xs font-medium text-gray-500">
                                 Ordered Color:
                             </span>
@@ -158,7 +212,7 @@ export default function OrderMockupModal({
                                 <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
                                     AI Artwork Concept
                                 </span>
-                                <p className="mt-1.5 text-sm font-semibold leading-relaxed text-gray-900">
+                                <p className="mt-1 text-sm font-semibold leading-relaxed text-gray-900">
                                     &quot;{order.design.prompt}&quot;
                                 </p>
                             </div>
@@ -192,16 +246,26 @@ export default function OrderMockupModal({
                             </div>
 
                             {/* Print Specs Banner */}
-                            <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4 text-xs text-blue-900">
+                            <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-4 text-xs text-blue-950">
                                 <div className="flex items-center gap-2 font-bold text-blue-900">
-                                    <span>🖨️ Production & Print Specs</span>
+                                    <span>🖨️ Production &amp; Print Specs (4680 × 5880 px)</span>
                                 </div>
-                                <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-blue-800">
-                                    <div>
-                                        Resolution: <strong>4680 × 5880 px</strong>
+                                <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-blue-900">
+                                    <div className="rounded border border-blue-200/60 bg-white/70 p-2">
+                                        <span className="font-semibold text-gray-600 block mb-0.5">Front Print:</span>
+                                        <strong>
+                                            {order.frontDimensions
+                                                ? `${order.frontDimensions.width}×${order.frontDimensions.height} px`
+                                                : (!order.backDimensions ? "4680×5880 px (Full)" : "None (Plain)")}
+                                        </strong>
                                     </div>
-                                    <div>
-                                        Print Dimensions: <strong>15.6 × 19.6 in</strong>
+                                    <div className="rounded border border-blue-200/60 bg-white/70 p-2">
+                                        <span className="font-semibold text-gray-600 block mb-0.5">Back Print:</span>
+                                        <strong>
+                                            {order.backDimensions
+                                                ? `${order.backDimensions.width}×${order.backDimensions.height} px`
+                                                : "None (Plain)"}
+                                        </strong>
                                     </div>
                                 </div>
                             </div>
@@ -215,14 +279,14 @@ export default function OrderMockupModal({
                                     target="_blank"
                                     rel="noreferrer"
                                     download
-                                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-black px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-gray-800 shadow-sm"
+                                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-black px-4 py-2.5 text-xs font-bold text-white transition hover:bg-gray-800 shadow-sm"
                                 >
                                     <span>📥</span> Download AI Image
                                 </a>
                             )}
                             <button
                                 onClick={onClose}
-                                className="rounded-xl border border-gray-200 px-5 py-2.5 text-xs font-semibold text-gray-700 transition hover:bg-gray-100"
+                                className="rounded-xl border border-gray-200 px-5 py-2.5 text-xs font-bold text-gray-700 transition hover:bg-gray-100"
                             >
                                 Close Preview
                             </button>

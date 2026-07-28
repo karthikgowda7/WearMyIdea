@@ -111,33 +111,48 @@ export async function POST(req: Request) {
         try {
             const token = await getPrintroveToken();
 
-            // Upload design (or reuse if we already have one)
-            let printroveDesignId =
-                order.printroveDesignId;
+            // Upload designs or reuse existing Printrove design IDs for front/back
+            let printroveFrontId = order.printroveFrontDesignId || ((order.frontDimensions || !order.backDimensions) ? order.printroveDesignId : null);
+            let printroveBackId = order.printroveBackDesignId || ((order.backDimensions && !order.frontDimensions) ? order.printroveDesignId : null);
+            const designConfig: { front?: any; back?: any } = {};
+            const designName = `WMI-${order.id.slice(-8)}`;
 
-            if (!printroveDesignId) {
-                const designName = `WMI-${order.id.slice(-8)}`;
-                const printroveDesign =
-                    await uploadDesignFromUrl(
-                        token,
-                        order.design.imageUrl,
-                        designName
-                    );
-                printroveDesignId = printroveDesign.id;
+            if (order.frontDimensions !== null || (!order.backDimensions && order.frontDimensions === null)) {
+                if (!printroveFrontId) {
+                    const uploaded = await uploadDesignFromUrl(token, order.design.imageUrl, `${designName}-F`);
+                    printroveFrontId = uploaded.id;
+                    console.log(`[Printrove Retry] Front Design uploaded: id=${printroveFrontId}`);
+                }
+                designConfig.front = {
+                    id: printroveFrontId,
+                    dimensions: (order.frontDimensions as any) || { width: 4680, height: 5880, top: 0, left: 0 },
+                };
+            }
 
-                console.log(
-                    `[Printrove Retry] Design uploaded: id=${printroveDesignId}`
-                );
+            if (order.backDimensions !== null) {
+                if (!printroveBackId) {
+                    if (printroveFrontId) {
+                        printroveBackId = printroveFrontId;
+                    } else {
+                        const uploaded = await uploadDesignFromUrl(token, order.design.imageUrl, `${designName}-B`);
+                        printroveBackId = uploaded.id;
+                        console.log(`[Printrove Retry] Back Design uploaded: id=${printroveBackId}`);
+                    }
+                }
+                designConfig.back = {
+                    id: printroveBackId,
+                    dimensions: (order.backDimensions as any) || { width: 4680, height: 5880, top: 0, left: 0 },
+                };
             }
 
             // Create order
             const printroveOrder =
                 await createPrintroveOrder(token, {
                     referenceNumber: `WMI-${order.id}`,
-                    designId: printroveDesignId,
                     variantId: order.variantId,
-                    // retail_price = Order.amount = customer-charged price
                     retailPrice: order.amount,
+                    design: designConfig,
+                    designId: printroveFrontId || printroveBackId || undefined,
                     customerName:
                         order.customerName ?? "Customer",
                     phone: order.phone ?? "",
@@ -163,7 +178,9 @@ export async function POST(req: Request) {
                 where: { id: order.id },
                 data: {
                     printroveOrderId,
-                    printroveDesignId,
+                    printroveDesignId: printroveFrontId || printroveBackId,
+                    printroveFrontDesignId: printroveFrontId,
+                    printroveBackDesignId: printroveBackId,
                     printroveStatus: "PROCESSING",
                     status: "PROCESSING",
                     fulfillmentError: null,

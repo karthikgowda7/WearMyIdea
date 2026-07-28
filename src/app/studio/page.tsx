@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
 import { resolveVariantId } from "@/lib/printrove-variants";
-import ProductDesigner from "@/components/ProductDesigner";
+import ProductDesigner, { DesignPlacementConfig } from "@/components/ProductDesigner";
 
 declare global {
     interface Window {
@@ -25,6 +25,8 @@ export default function StudioPage() {
     const [selectedSize, setSelectedSize] = useState("M");
     const [variantId, setVariantId] = useState<number | null>(null);
     const [showProductConfig, setShowProductConfig] = useState(false);
+    const [placementConfig, setPlacementConfig] = useState<DesignPlacementConfig | null>(null);
+
 
     const [prompt, setPrompt] = useState("");
     const [loading, setLoading] = useState(false);
@@ -182,17 +184,11 @@ export default function StudioPage() {
         setShowProductConfig(true);
     }
 
-    function handleProductContinue() {
-        const id =
-            resolveVariantId(
-                selectedColor,
-                selectedSize
-            );
-
+    function handleProductContinue(config: DesignPlacementConfig) {
+        const id = resolveVariantId(selectedColor, selectedSize);
         setVariantId(id);
-
+        setPlacementConfig(config);
         setShowProductConfig(false);
-
         setShowAddressForm(true);
     }
 
@@ -238,6 +234,8 @@ export default function StudioPage() {
 
     async function startPayment(designId: string) {
         try {
+            const finalAmount = placementConfig?.amount ?? 499;
+
             const response = await fetch(
                 "/api/create-order",
                 {
@@ -247,7 +245,7 @@ export default function StudioPage() {
                             "application/json",
                     },
                     body: JSON.stringify({
-                        amount: 499,
+                        amount: finalAmount,
                         designId,
                         shipping,
                     }),
@@ -290,11 +288,13 @@ export default function StudioPage() {
                                     body: JSON.stringify({
                                         ...response,
                                         designId,
-                                        amount: 499,
+                                        amount: finalAmount,
                                         shipping,
                                         color: selectedColor,
                                         size: selectedSize,
                                         variantId,
+                                        frontPlacement: placementConfig?.frontPlacement,
+                                        backPlacement: placementConfig?.backPlacement,
                                     }),
                                 }
                             );

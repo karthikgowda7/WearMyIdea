@@ -95,14 +95,30 @@ export async function uploadDesignFromUrl(
 
 // ── Order creation ─────────────────────────────────────────────────────────
 
+export interface PrintroveSidePlacement {
+    id: number;
+    dimensions: {
+        width: number;
+        height: number;
+        top: number;
+        left: number;
+    };
+}
+
 /** Shape of the data needed to create a Printrove order. */
 export interface PrintroveOrderInput {
     referenceNumber: string;
-    designId: number;
     variantId: number;
-
-    /** The customer-facing retail price (from Order.amount, e.g. 499). */
     retailPrice: number;
+
+    /** Legacy / fallback: single Printrove design ID for front print */
+    designId?: number;
+
+    /** Explicit front/back side design configurations matching Printrove API schema */
+    design?: {
+        front?: PrintroveSidePlacement;
+        back?: PrintroveSidePlacement;
+    };
 
     customerName: string;
     email?: string;
@@ -119,6 +135,27 @@ export async function createPrintroveOrder(
     token: string,
     input: PrintroveOrderInput
 ) {
+    const designPayload: { front?: PrintroveSidePlacement; back?: PrintroveSidePlacement } = {};
+
+    if (input.design?.front) {
+        designPayload.front = input.design.front;
+    } else if (input.designId && !input.design?.back) {
+        // Legacy fallback: single designId -> front print at full dimensions
+        designPayload.front = {
+            id: input.designId,
+            dimensions: {
+                width: PRINTROVE_PRINT_WIDTH,
+                height: PRINTROVE_PRINT_HEIGHT,
+                top: 0,
+                left: 0,
+            },
+        };
+    }
+
+    if (input.design?.back) {
+        designPayload.back = input.design.back;
+    }
+
     const response = await fetch(
         "https://api.printrove.com/api/external/orders",
         {
@@ -157,18 +194,7 @@ export async function createPrintroveOrder(
 
                         is_plain: false,
 
-                        design: {
-                            front: {
-                                id: input.designId,
-
-                                dimensions: {
-                                    width: PRINTROVE_PRINT_WIDTH,
-                                    height: PRINTROVE_PRINT_HEIGHT,
-                                    top: 0,
-                                    left: 0,
-                                },
-                            },
-                        },
+                        design: designPayload,
                     },
                 ],
 

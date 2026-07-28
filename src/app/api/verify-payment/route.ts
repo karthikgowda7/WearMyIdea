@@ -38,6 +38,8 @@ export async function POST(req: Request) {
             color,
             size,
             variantId,
+            frontPlacement,
+            backPlacement,
         } = await req.json();
 
         /* ── Verify Razorpay signature ── */
@@ -66,6 +68,10 @@ export async function POST(req: Request) {
             data: {
                 userId,
                 designId,
+                frontDesignId: frontPlacement?.enabled ? (frontPlacement.designId || designId) : null,
+                backDesignId: backPlacement?.enabled ? (backPlacement.designId || designId) : null,
+                frontDimensions: frontPlacement?.enabled ? frontPlacement.dimensions : null,
+                backDimensions: backPlacement?.enabled ? backPlacement.dimensions : null,
                 razorpayOrderId: razorpay_order_id,
                 razorpayPaymentId: razorpay_payment_id,
                 amount,
@@ -105,27 +111,57 @@ export async function POST(req: Request) {
             // 2. Authenticate with Printrove (uses cached token)
             const token = await getPrintroveToken();
 
-            // 3. Upload the design image to Printrove
+            // 3. Upload designs to Printrove for enabled sides
             const designName = `WMI-${order.id.slice(-8)}`;
-            const printroveDesign =
-                await uploadDesignFromUrl(
-                    token,
-                    design.imageUrl,
-                    designName
-                );
+            let printroveFrontId: number | null = null;
+            let printroveBackId: number | null = null;
+            const designConfig: { front?: any; back?: any } = {};
+
+            if (!frontPlacement?.enabled && !backPlacement?.enabled) {
+                // Legacy / default: front print at full dimensions
+                const printroveDesign = await uploadDesignFromUrl(token, design.imageUrl, `${designName}-F`);
+                printroveFrontId = printroveDesign.id;
+                designConfig.front = {
+                    id: printroveDesign.id,
+                    dimensions: { width: 4680, height: 5880, top: 0, left: 0 },
+                };
+            } else {
+                if (frontPlacement?.enabled) {
+                    const pFront = await uploadDesignFromUrl(token, design.imageUrl, `${designName}-F`);
+                    printroveFrontId = pFront.id;
+                    designConfig.front = {
+                        id: pFront.id,
+                        dimensions: frontPlacement.dimensions || { width: 4680, height: 5880, top: 0, left: 0 },
+                    };
+                }
+                if (backPlacement?.enabled) {
+                    // Reuse uploaded front image ID if same design URL, otherwise upload
+                    if (printroveFrontId) {
+                        printroveBackId = printroveFrontId;
+                    } else {
+                        const pBack = await uploadDesignFromUrl(token, design.imageUrl, `${designName}-B`);
+                        printroveBackId = pBack.id;
+                    }
+                    designConfig.back = {
+                        id: printroveBackId,
+                        dimensions: backPlacement.dimensions || { width: 4680, height: 5880, top: 0, left: 0 },
+                    };
+                }
+            }
 
             console.log(
-                `[Printrove] Design uploaded: id=${printroveDesign.id}, name=${printroveDesign.name}`
+                `[Printrove] Design configured: frontId=${printroveFrontId}, backId=${printroveBackId}`
             );
 
             // 4. Create the fulfillment order on Printrove
-            //    retail_price = Order.amount (the customer-charged price, e.g. 499)
+            //    retail_price = Order.amount (the customer-charged price)
             const printroveOrder =
                 await createPrintroveOrder(token, {
                     referenceNumber: `WMI-${order.id}`,
-                    designId: printroveDesign.id,
                     variantId: variantId,
-                    retailPrice: amount, // ← customer-charged price from Order.amount
+                    retailPrice: amount,
+                    design: designConfig,
+                    designId: printroveFrontId || printroveBackId || undefined,
                     customerName:
                         shipping.customerName,
                     email: undefined,
@@ -153,8 +189,9 @@ export async function POST(req: Request) {
                 where: { id: order.id },
                 data: {
                     printroveOrderId: printroveOrderId,
-                    printroveDesignId:
-                        printroveDesign.id,
+                    printroveDesignId: printroveFrontId || printroveBackId,
+                    printroveFrontDesignId: printroveFrontId,
+                    printroveBackDesignId: printroveBackId,
                     printroveStatus: "PROCESSING",
                     status: "PROCESSING",
                     fulfillmentError: null,
