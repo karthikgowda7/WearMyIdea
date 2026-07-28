@@ -46,7 +46,7 @@ export async function GET() {
         }
 
         /* 2. Authenticate with Printrove */
-        const { access_token: token } = await getPrintroveToken();
+        const token = await getPrintroveToken();
 
         /* 3. Fetch catalog product variants */
         const catalogRes = await fetch(

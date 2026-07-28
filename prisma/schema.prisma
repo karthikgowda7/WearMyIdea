@@ -65,7 +65,9 @@ model Order {
   pincode           String?
   
   printroveOrderId  String?
+  printroveDesignId Int?
   trackingNumber    String?
+  fulfillmentError  String?
 
   color             String?
   size              String?

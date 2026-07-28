@@ -3,38 +3,49 @@ import {
     PRINTROVE_PRINT_HEIGHT,
 } from "./printrove-variants";
 
-/** Authenticate with Printrove and return an access token. */
-export async function getPrintroveToken(): Promise<{
-    access_token: string;
-}> {
+// ── Token caching ──────────────────────────────────────────────────────────
+// Printrove tokens are long-lived (~1 year) but we cache for 1 hour
+// to avoid hitting the auth endpoint on every API call.
+let cachedToken: string | null = null;
+let tokenExpiresAt = 0;
+
+/** Authenticate with Printrove and return an access token (cached). */
+export async function getPrintroveToken(): Promise<string> {
+    if (cachedToken && Date.now() < tokenExpiresAt) {
+        return cachedToken;
+    }
+
     const response = await fetch(
         "https://api.printrove.com/api/external/token",
         {
             method: "POST",
             headers: {
-                "Content-Type":
-                    "application/json",
+                "Content-Type": "application/json",
                 Accept: "application/json",
             },
             body: JSON.stringify({
-                email:
-                    process.env
-                        .PRINTROVE_EMAIL,
-                password:
-                    process.env
-                        .PRINTROVE_PASSWORD,
+                email: process.env.PRINTROVE_EMAIL,
+                password: process.env.PRINTROVE_PASSWORD,
             }),
         }
     );
 
     if (!response.ok) {
+        const text = await response.text().catch(() => "");
         throw new Error(
-            "Failed to get Printrove token"
+            `Printrove auth failed (${response.status}): ${text}`
         );
     }
 
-    return response.json();
+    const data = await response.json();
+    cachedToken = data.access_token;
+    // Cache for 1 hour
+    tokenExpiresAt = Date.now() + 60 * 60 * 1000;
+
+    return cachedToken!;
 }
+
+// ── Design upload ──────────────────────────────────────────────────────────
 
 /** Upload a design to Printrove via URL. Returns the created design. */
 export async function uploadDesignFromUrl(
@@ -48,8 +59,7 @@ export async function uploadDesignFromUrl(
             method: "POST",
             headers: {
                 Authorization: `Bearer ${token}`,
-                "Content-Type":
-                    "application/json",
+                "Content-Type": "application/json",
                 Accept: "application/json",
             },
             body: JSON.stringify({
@@ -59,14 +69,40 @@ export async function uploadDesignFromUrl(
         }
     );
 
-    return response.json();
+    const data = await response.json();
+
+    if (!response.ok) {
+        const errorMsg =
+            data?.message ||
+            data?.error ||
+            JSON.stringify(data);
+        throw new Error(
+            `Printrove design upload failed (${response.status}): ${errorMsg}`
+        );
+    }
+
+    // Printrove wraps the design inside `data` or returns it directly
+    const design = data?.data ?? data?.design ?? data;
+
+    if (!design?.id) {
+        throw new Error(
+            `Printrove design upload returned unexpected shape: ${JSON.stringify(data)}`
+        );
+    }
+
+    return { id: design.id, name: design.name ?? name };
 }
+
+// ── Order creation ─────────────────────────────────────────────────────────
 
 /** Shape of the data needed to create a Printrove order. */
 export interface PrintroveOrderInput {
     referenceNumber: string;
     designId: number;
     variantId: number;
+
+    /** The customer-facing retail price (from Order.amount, e.g. 499). */
+    retailPrice: number;
 
     customerName: string;
     email?: string;
@@ -78,7 +114,7 @@ export interface PrintroveOrderInput {
     pincode: string;
 }
 
-/** Create a fulfillment order on Printrove. */
+/** Create a fulfillment order on Printrove. Returns the created order data. */
 export async function createPrintroveOrder(
     token: string,
     input: PrintroveOrderInput
@@ -89,22 +125,22 @@ export async function createPrintroveOrder(
             method: "POST",
             headers: {
                 Authorization: `Bearer ${token}`,
-                "Content-Type":
-                    "application/json",
+                "Content-Type": "application/json",
                 Accept: "application/json",
             },
             body: JSON.stringify({
                 reference_number:
                     input.referenceNumber,
 
-                retail_price: 499,
+                // retail_price is the customer-charged price (Order.amount),
+                // NOT a Printrove cost basis. Printrove uses this for invoice/labeling.
+                retail_price: input.retailPrice,
 
                 customer: {
                     name: input.customerName,
                     email: input.email,
                     number: input.phone,
-                    address1:
-                        input.addressLine1,
+                    address1: input.addressLine1,
                     address2: input.city,
                     pincode: input.pincode,
                     state: input.state,
@@ -141,5 +177,35 @@ export async function createPrintroveOrder(
         }
     );
 
-    return response.json();
+    const data = await response.json();
+
+    if (!response.ok) {
+        // Extract the most useful error message from Printrove's response.
+        // Printrove may return { message: "..." }, { error: "..." },
+        // or { errors: { field: ["..."] } }.
+        let errorMsg: string;
+
+        if (data?.message) {
+            errorMsg = data.message;
+        } else if (data?.error) {
+            errorMsg = data.error;
+        } else if (data?.errors) {
+            // Flatten validation errors into a readable string
+            const errs = Object.entries(data.errors)
+                .map(
+                    ([field, msgs]) =>
+                        `${field}: ${Array.isArray(msgs) ? msgs.join(", ") : msgs}`
+                )
+                .join("; ");
+            errorMsg = errs;
+        } else {
+            errorMsg = JSON.stringify(data);
+        }
+
+        throw new Error(
+            `Printrove order failed (${response.status}): ${errorMsg}`
+        );
+    }
+
+    return data;
 }

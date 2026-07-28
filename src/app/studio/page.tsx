@@ -301,8 +301,14 @@ export default function StudioPage() {
 
                         const result = await verifyResponse.json();
 
-                        if (result.success) {
-                            showNotification("success", "Payment verified! Your order is being processed.");
+                        if (result.success && result.fulfillmentError) {
+                            // Payment succeeded but Printrove fulfillment failed
+                            showNotification(
+                                "error",
+                                `Payment successful! However, order fulfillment failed: ${result.fulfillmentError}. Your payment is saved — we'll retry fulfillment automatically.`
+                            );
+                        } else if (result.success) {
+                            showNotification("success", "Payment verified! Your order is being processed and will be shipped soon.");
                         } else {
                             showNotification("error", "Payment verification failed. Please contact support.");
                         }

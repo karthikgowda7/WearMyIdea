@@ -15,6 +15,7 @@ interface OrderItem {
     printroveOrderId?: string;
     trackingNumber?: string;
     printroveStatus?: string;
+    fulfillmentError?: string;
     design: {
         prompt: string;
         imageUrl?: string;
@@ -22,11 +23,46 @@ interface OrderItem {
 }
 
 // ── Status Badge Component ────────────────────────────────────────────────────
-function StatusBadge({ status, label }: { status?: string; label: string }) {
+function StatusBadge({ status }: { status: string }) {
+    let bgClass = "bg-gray-100 text-gray-700";
+    let dotClass = "bg-blue-600";
+
+    switch (status) {
+        case "PROCESSING":
+            bgClass = "bg-green-50 text-green-700 border border-green-200";
+            dotClass = "bg-green-500";
+            break;
+        case "PAID":
+            bgClass = "bg-blue-50 text-blue-700 border border-blue-200";
+            dotClass = "bg-blue-500";
+            break;
+        case "FULFILLMENT_FAILED":
+            bgClass = "bg-red-50 text-red-700 border border-red-200";
+            dotClass = "bg-red-500";
+            break;
+        case "SHIPPED":
+            bgClass = "bg-purple-50 text-purple-700 border border-purple-200";
+            dotClass = "bg-purple-500";
+            break;
+        case "DELIVERED":
+            bgClass = "bg-emerald-50 text-emerald-700 border border-emerald-200";
+            dotClass = "bg-emerald-500";
+            break;
+    }
+
+    const displayLabel =
+        status === "FULFILLMENT_FAILED"
+            ? "Fulfillment Failed"
+            : status === "PROCESSING"
+              ? "In Production"
+              : status;
+
     return (
-        <span className="inline-flex items-center rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-700">
-            <span className="mr-1.5 h-1.5 w-1.5 rounded-full bg-blue-600"></span>
-            {label}
+        <span
+            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${bgClass}`}
+        >
+            <span className={`mr-1.5 h-1.5 w-1.5 rounded-full ${dotClass}`}></span>
+            {displayLabel}
         </span>
     );
 }
@@ -36,6 +72,11 @@ export default function OrdersPage() {
     const [orders, setOrders] = useState<OrderItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [retryingOrderId, setRetryingOrderId] = useState<string | null>(null);
+    const [retryMessage, setRetryMessage] = useState<{
+        type: "success" | "error";
+        text: string;
+    } | null>(null);
 
     useEffect(() => {
         fetchOrders();
@@ -55,6 +96,44 @@ export default function OrdersPage() {
             setError(err instanceof Error ? err.message : "Could not load orders");
         } finally {
             setLoading(false);
+        }
+    }
+
+    async function handleRetryFulfillment(orderId: string) {
+        setRetryingOrderId(orderId);
+        setRetryMessage(null);
+
+        try {
+            const res = await fetch("/api/retry-fulfillment", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ orderId }),
+            });
+
+            const data = await res.json();
+
+            if (res.ok && data.success) {
+                setRetryMessage({
+                    type: "success",
+                    text: "Fulfillment retried successfully! Your order is now being processed.",
+                });
+                // Refresh orders to reflect the new status
+                await fetchOrders();
+            } else {
+                setRetryMessage({
+                    type: "error",
+                    text: data.error || "Retry failed. Please try again later.",
+                });
+            }
+        } catch {
+            setRetryMessage({
+                type: "error",
+                text: "Network error — could not retry. Please try again.",
+            });
+        } finally {
+            setRetryingOrderId(null);
+            // Clear retry message after 8 seconds
+            setTimeout(() => setRetryMessage(null), 8000);
         }
     }
 
@@ -90,6 +169,25 @@ export default function OrdersPage() {
                 </div>
             </nav>
 
+            {/* ── Retry notification banner ── */}
+            {retryMessage && (
+                <div
+                    className={`border-b px-6 py-3 text-center text-sm font-medium ${
+                        retryMessage.type === "success"
+                            ? "border-green-100 bg-green-50 text-green-700"
+                            : "border-red-100 bg-red-50 text-red-700"
+                    }`}
+                >
+                    {retryMessage.text}
+                    <button
+                        onClick={() => setRetryMessage(null)}
+                        className="ml-3 text-xs opacity-60 hover:opacity-100"
+                    >
+                        ✕
+                    </button>
+                </div>
+            )}
+
             {/* ── Body ── */}
             <div className="mx-auto max-w-4xl px-6 py-12">
                 <div className="mb-8">
@@ -114,7 +212,7 @@ export default function OrdersPage() {
                         </div>
                         <h2 className="text-base font-semibold text-gray-900">No orders yet</h2>
                         <p className="mt-1 max-w-sm text-sm text-gray-500">
-                            You haven't ordered any custom t-shirts yet. Turn your ideas into wearable art today!
+                            You haven&apos;t ordered any custom t-shirts yet. Turn your ideas into wearable art today!
                         </p>
                         <Link
                             href="/studio"
@@ -128,66 +226,96 @@ export default function OrdersPage() {
                         {orders.map((order) => (
                             <div
                                 key={order.id}
-                                className="flex flex-col gap-6 rounded-xl border border-gray-200 bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between"
+                                className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm"
                             >
-                                {/* Left: Design Thumbnail & Details */}
-                                <div className="flex items-start gap-4 sm:items-center">
-                                    <div className="h-20 w-20 flex-shrink-0 overflow-hidden rounded-lg border border-gray-100 bg-gray-50">
-                                        {order.design?.imageUrl ? (
-                                            <img
-                                                src={order.design.imageUrl}
-                                                alt="Design artwork"
-                                                className="h-full w-full object-cover"
-                                            />
-                                        ) : (
-                                            <div className="flex h-full w-full items-center justify-center text-xs text-gray-400">
-                                                No Image
+                                <div className="flex flex-col gap-6 p-6 sm:flex-row sm:items-center sm:justify-between">
+                                    {/* Left: Design Thumbnail & Details */}
+                                    <div className="flex items-start gap-4 sm:items-center">
+                                        <div className="h-20 w-20 flex-shrink-0 overflow-hidden rounded-lg border border-gray-100 bg-gray-50">
+                                            {order.design?.imageUrl ? (
+                                                <img
+                                                    src={order.design.imageUrl}
+                                                    alt="Design artwork"
+                                                    className="h-full w-full object-cover"
+                                                />
+                                            ) : (
+                                                <div className="flex h-full w-full items-center justify-center text-xs text-gray-400">
+                                                    No Image
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        <div>
+                                            <div className="flex items-center gap-2 text-xs text-gray-400">
+                                                <span>Order #{order.id.slice(-8).toUpperCase()}</span>
+                                                <span>·</span>
+                                                <span>{formatDate(order.createdAt)}</span>
                                             </div>
-                                        )}
+                                            <p className="mt-1 line-clamp-2 text-sm font-medium text-gray-900">
+                                                &quot;{order.design?.prompt || "Custom T-Shirt Design"}&quot;
+                                            </p>
+                                            <div className="mt-2 flex items-center gap-3 text-xs text-gray-600">
+                                                <span className="font-semibold text-black">
+                                                    {order.color || "T-Shirt"}
+                                                </span>
+                                                <span>·</span>
+                                                <span>Size: <strong className="text-black">{order.size || "M"}</strong></span>
+                                            </div>
+                                        </div>
                                     </div>
 
-                                    <div>
-                                        <div className="flex items-center gap-2 text-xs text-gray-400">
-                                            <span>Order #{order.id.slice(-8).toUpperCase()}</span>
-                                            <span>·</span>
-                                            <span>{formatDate(order.createdAt)}</span>
-                                        </div>
-                                        <p className="mt-1 line-clamp-2 text-sm font-medium text-gray-900">
-                                            "{order.design?.prompt || "Custom T-Shirt Design"}"
-                                        </p>
-                                        <div className="mt-2 flex items-center gap-3 text-xs text-gray-600">
-                                            <span className="font-semibold text-black">
-                                                {order.color || "T-Shirt"}
+                                    {/* Right: Status & Price */}
+                                    <div className="flex flex-row items-center justify-between gap-6 border-t border-gray-100 pt-4 sm:flex-col sm:items-end sm:border-0 sm:pt-0">
+                                        <div className="text-right">
+                                            <span className="block text-base font-bold text-gray-900">
+                                                ₹{order.amount}
                                             </span>
-                                            <span>·</span>
-                                            <span>Size: <strong className="text-black">{order.size || "M"}</strong></span>
+                                        </div>
+
+                                        <div className="flex flex-col items-end gap-1">
+                                            <StatusBadge status={order.status} />
+                                            {order.trackingNumber && (
+                                                <span className="mt-1 text-xs font-semibold text-gray-900">
+                                                    Tracking: <span className="font-mono text-blue-600">{order.trackingNumber}</span>
+                                                </span>
+                                            )}
                                         </div>
                                     </div>
                                 </div>
 
-                                {/* Right: Status & Price */}
-                                <div className="flex flex-row items-center justify-between gap-6 border-t border-gray-100 pt-4 sm:flex-col sm:items-end sm:border-0 sm:pt-0">
-                                    <div className="text-right">
-                                        <span className="block text-base font-bold text-gray-900">
-                                            ₹{order.amount}
-                                        </span>
-                                        <span className="inline-block mt-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wider uppercase bg-green-50 text-green-700 border border-green-200">
-                                            {order.status || "PAID"}
-                                        </span>
+                                {/* ── Fulfillment error banner ── */}
+                                {order.status === "FULFILLMENT_FAILED" && (
+                                    <div className="border-t border-red-100 bg-red-50/60 px-6 py-4">
+                                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                                            <div className="flex-1">
+                                                <p className="text-sm font-semibold text-red-700">
+                                                    ⚠ Fulfillment Failed
+                                                </p>
+                                                <p className="mt-0.5 text-xs text-red-600">
+                                                    {order.fulfillmentError ||
+                                                        "An error occurred while placing the order with our print partner."}
+                                                </p>
+                                                <p className="mt-1 text-[11px] text-red-500/80">
+                                                    Your payment is safe. Once the issue is resolved, you can retry below.
+                                                </p>
+                                            </div>
+                                            <button
+                                                onClick={() => handleRetryFulfillment(order.id)}
+                                                disabled={retryingOrderId === order.id}
+                                                className="flex-shrink-0 rounded-lg border border-red-200 bg-white px-4 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                            >
+                                                {retryingOrderId === order.id ? (
+                                                    <span className="flex items-center gap-1.5">
+                                                        <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-red-300 border-t-red-700" />
+                                                        Retrying…
+                                                    </span>
+                                                ) : (
+                                                    "Retry Fulfillment"
+                                                )}
+                                            </button>
+                                        </div>
                                     </div>
-
-                                    <div className="flex flex-col items-end gap-1">
-                                        {order.trackingNumber ? (
-                                            <span className="text-xs font-semibold text-gray-900">
-                                                Tracking: <span className="font-mono text-blue-600">{order.trackingNumber}</span>
-                                            </span>
-                                        ) : order.printroveStatus ? (
-                                            <StatusBadge label={order.printroveStatus} />
-                                        ) : (
-                                            <StatusBadge label="In Production" />
-                                        )}
-                                    </div>
-                                </div>
+                                )}
                             </div>
                         ))}
                     </div>
