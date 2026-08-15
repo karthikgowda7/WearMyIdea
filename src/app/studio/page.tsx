@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
 import { resolveVariantId } from "@/lib/printrove-variants";
@@ -18,6 +18,7 @@ type Design = {
     enhancedPrompt?: string;
     imageUrl?: string;
     createdAt: string;
+    bgRemovalStatus?: string;
 };
 
 export default function StudioPage() {
@@ -46,6 +47,58 @@ export default function StudioPage() {
     function showNotification(type: "success" | "error", message: string) {
         setNotification({ type, message });
         setTimeout(() => setNotification(null), 5000);
+    }
+
+    // ── Client-side Pixelz background removal polling ──
+    // Each design with bgRemovalStatus="pending" gets its own async polling
+    // loop that hits the lightweight /api/design-bg-status endpoint every 5 s.
+    // The ref prevents duplicate polling if loadDesigns() is called multiple times.
+    const pollingIdsRef = useRef<Set<string>>(new Set());
+
+    async function pollBgRemoval(designId: string) {
+        if (pollingIdsRef.current.has(designId)) return;
+        pollingIdsRef.current.add(designId);
+
+        try {
+            // Max 60 attempts × 5 s = 5 minutes ceiling
+            for (let i = 0; i < 60; i++) {
+                await new Promise((r) => setTimeout(r, 5_000));
+                try {
+                    const res = await fetch(
+                        `/api/design-bg-status?designId=${designId}`
+                    );
+                    if (!res.ok) continue;
+                    const data = await res.json();
+
+                    if (data.status === "complete") {
+                        setDesigns((prev) =>
+                            prev.map((d) =>
+                                d.id === designId
+                                    ? { ...d, imageUrl: data.imageUrl, bgRemovalStatus: "complete" }
+                                    : d
+                            )
+                        );
+                        return;
+                    }
+
+                    if (data.status === "failed") {
+                        setDesigns((prev) =>
+                            prev.map((d) =>
+                                d.id === designId
+                                    ? { ...d, bgRemovalStatus: "failed" }
+                                    : d
+                            )
+                        );
+                        return;
+                    }
+                    // status === "pending" — continue polling
+                } catch {
+                    // Transient network error — keep retrying
+                }
+            }
+        } finally {
+            pollingIdsRef.current.delete(designId);
+        }
     }
 
     const [shipping, setShipping] = useState({
@@ -105,6 +158,9 @@ export default function StudioPage() {
             const data = await response.json();
             if (response.ok && Array.isArray(data)) {
                 setDesigns(data);
+                // Kick off polling for any designs still awaiting bg removal
+                data.filter((d: Design) => d.bgRemovalStatus === "pending")
+                    .forEach((d: Design) => pollBgRemoval(d.id));
             } else {
                 setDesigns([]);
             }
@@ -136,6 +192,11 @@ export default function StudioPage() {
 
             await loadDesigns();
             setPrompt("");
+
+            // Start polling for the newly generated design's bg removal
+            if (data.bgRemovalStatus === "pending" && data.id) {
+                pollBgRemoval(data.id);
+            }
         } catch (error) {
             console.error(error);
             showNotification("error", "Failed to generate design. Please try again.");
@@ -489,6 +550,16 @@ export default function StudioPage() {
                                                 alt={design.prompt}
                                                 className="aspect-square w-full object-cover transition group-hover:scale-[1.02]"
                                             />
+                                            {design.bgRemovalStatus === "pending" && (
+                                                <div className="absolute inset-0 flex items-end justify-center pb-3 bg-gradient-to-t from-black/40 via-transparent to-transparent">
+                                                    <div className="flex items-center gap-2 rounded-full bg-black/75 px-3 py-1.5 backdrop-blur-sm">
+                                                        <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                                                        <span className="text-[11px] font-semibold text-white">
+                                                            Removing background…
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            )}
                                         </div>
                                     )}
 

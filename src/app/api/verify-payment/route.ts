@@ -117,17 +117,11 @@ export async function POST(req: Request) {
             let printroveBackId: number | null = null;
             const designConfig: { front?: any; back?: any } = {};
 
-            if (!frontPlacement?.enabled && !backPlacement?.enabled) {
-                // Legacy / default: front print at full dimensions
-                const printroveDesign = await uploadDesignFromUrl(token, design.imageUrl, `${designName}-F`);
-                printroveFrontId = printroveDesign.id;
-                designConfig.front = {
-                    id: printroveDesign.id,
-                    dimensions: { width: 4680, height: 5880, top: 0, left: 0 },
-                };
-            } else {
+            const isPlainGarment = !frontPlacement?.enabled && !backPlacement?.enabled;
+
+            if (!isPlainGarment) {
                 if (frontPlacement?.enabled) {
-                    const pFront = await uploadDesignFromUrl(token, design.imageUrl, `${designName}-F`);
+                    const pFront = await uploadDesignFromUrl(token, design.imageUrl!, `${designName}-F`);
                     printroveFrontId = pFront.id;
                     designConfig.front = {
                         id: pFront.id,
@@ -139,7 +133,7 @@ export async function POST(req: Request) {
                     if (printroveFrontId) {
                         printroveBackId = printroveFrontId;
                     } else {
-                        const pBack = await uploadDesignFromUrl(token, design.imageUrl, `${designName}-B`);
+                        const pBack = await uploadDesignFromUrl(token, design.imageUrl!, `${designName}-B`);
                         printroveBackId = pBack.id;
                     }
                     designConfig.back = {
@@ -150,7 +144,7 @@ export async function POST(req: Request) {
             }
 
             console.log(
-                `[Printrove] Design configured: frontId=${printroveFrontId}, backId=${printroveBackId}`
+                `[Printrove] Order type: ${isPlainGarment ? "PLAIN (NO PRINT)" : "CUSTOM PRINT"} · frontId=${printroveFrontId}, backId=${printroveBackId}`
             );
 
             // 4. Create the fulfillment order on Printrove
@@ -160,7 +154,8 @@ export async function POST(req: Request) {
                     referenceNumber: `WMI-${order.id}`,
                     variantId: variantId,
                     retailPrice: amount,
-                    design: designConfig,
+                    isPlain: isPlainGarment,
+                    design: isPlainGarment ? undefined : designConfig,
                     designId: printroveFrontId || printroveBackId || undefined,
                     customerName:
                         shipping.customerName,

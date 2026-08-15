@@ -8,7 +8,12 @@ cloudinary.config({
 
 /**
  * Downloads an image from a URL (with a long timeout for slow generators
- * like Pollinations), then uploads the binary buffer to Cloudinary.
+ * like Pollinations), then uploads the binary buffer to Cloudinary with
+ * Pixelz background removal queued.
+ *
+ * Returns IMMEDIATELY after upload — does NOT poll for bg-removal completion.
+ * The caller stores the publicId so a lightweight client-side polling endpoint
+ * can check when Pixelz finishes (avoids blowing Vercel Hobby's 60 s limit).
  *
  * WHY NOT cloudinary.uploader.upload(url):
  *   Cloudinary's server fetches the URL itself and has a short internal
@@ -21,7 +26,7 @@ cloudinary.config({
 export async function uploadImageFromUrl(
     imageUrl: string | string[],
     fallbackUrl?: string
-): Promise<string> {
+): Promise<{ url: string; publicId: string }> {
     const urlsToTry: string[] = Array.isArray(imageUrl)
         ? [...imageUrl]
         : [imageUrl];
@@ -92,10 +97,16 @@ export async function uploadImageFromUrl(
 
     const result = await cloudinary.uploader.upload(dataUri, {
         folder: "wearmyidea",
+        format: "png",
     });
 
-    console.log("Cloudinary upload success:", result.secure_url);
-    return result.secure_url;
+    console.log(
+        `Cloudinary upload success: ${result.secure_url} [public_id=${result.public_id}]`
+    );
+
+    // Return immediately — Pixelz processes asynchronously on Cloudinary's side.
+    // The client will poll /api/design-bg-status to check when it's done.
+    return { url: result.secure_url, publicId: result.public_id };
 }
 
 export default cloudinary;

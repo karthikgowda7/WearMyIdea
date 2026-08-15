@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { Rnd } from "react-rnd";
+import { PRINT_AREA_CONFIG, MOCKUPS } from "@/lib/constants";
 
 export interface PlacementState {
     enabled: boolean;
@@ -18,21 +19,6 @@ interface TShirtPreviewProps {
     placement: PlacementState;
     onPlacementChange: (newPlacement: PlacementState) => void;
 }
-
-/* ── Printable area as % of the shirt image container ──
- *  Strictly calibrated to match Printrove's real physical
- *  15.6 × 19.6 in (4680 × 5880 px, aspect ratio ≈ 0.796:1) bounding box. */
-const PRINT_AREA = {
-    top: 24.5,  // % from top (below collar down to mid abdomen)
-    left: 31.8, // % from left (centered precisely across chest)
-    width: 36.4, // % of container width
-    height: 45.7, // % of container height (4680 / 5880 ≈ 0.796 aspect ratio)
-};
-
-const MOCKUPS: Record<string, string> = {
-    White: "/mockups/white-tshirt.png",
-    Black: "/mockups/black-tshirt.png",
-};
 
 export default function TShirtPreview({
     color,
@@ -73,7 +59,7 @@ export default function TShirtPreview({
                 <span>👕 {side === "front" ? "Front View" : "Back View"}</span>
             </div>
 
-            {/* Render both mockups stacked; toggle with opacity and adjust scaling */}
+            {/* Render both mockups stacked; toggle with opacity */}
             {Object.entries(MOCKUPS).map(([key, src]) => (
                 <img
                     key={key}
@@ -82,7 +68,6 @@ export default function TShirtPreview({
                     className="absolute inset-0 h-full w-full select-none object-contain transition-opacity duration-200"
                     style={{
                         opacity: color === key ? 1 : 0,
-                        transform: key === "Black" ? "scale(1.16) translateY(1.2%)" : "none",
                     }}
                     draggable={false}
                 />
@@ -93,11 +78,10 @@ export default function TShirtPreview({
                 ref={printAreaRef}
                 className="absolute"
                 style={{
-                    top: `${PRINT_AREA.top}%`,
-                    left: `${PRINT_AREA.left}%`,
-                    width: `${PRINT_AREA.width}%`,
-                    height: `${PRINT_AREA.height}%`,
-                    aspectRatio: "4680 / 5880",
+                    top: `${PRINT_AREA_CONFIG.top}%`,
+                    left: `${PRINT_AREA_CONFIG.left}%`,
+                    width: `${PRINT_AREA_CONFIG.width}%`,
+                    aspectRatio: PRINT_AREA_CONFIG.aspectRatio,
                     border: "1.5px dashed rgba(120,120,120,0.4)",
                     borderRadius: 6,
                     overflow: "hidden",
@@ -124,7 +108,7 @@ export default function TShirtPreview({
                     /* ── Draggable & Free Resizable Design Overlay ── */
                     <Rnd
                         bounds="parent"
-                        lockAspectRatio={false}
+                        lockAspectRatio={true}
                         size={{ width: pixelWidth, height: pixelHeight }}
                         position={{ x: pixelX, y: pixelY }}
                         minWidth={40}

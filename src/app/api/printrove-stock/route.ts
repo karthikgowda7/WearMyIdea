@@ -72,9 +72,7 @@ export async function GET() {
 
         const catalog = await catalogRes.json();
 
-        /* 4. Extract child products from the response.
-         *    The Printrove API returns: { status: "success", product: { id, name, children: [...] } }
-         *    Log the top-level shape once for debugging, then resolve the correct path. */
+        /* 4. Extract child products from the response. */
         console.log(
             "[printrove-stock] response top-level keys:",
             Object.keys(catalog ?? {})

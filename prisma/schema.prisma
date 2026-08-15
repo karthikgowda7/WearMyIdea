@@ -31,6 +31,9 @@ model Design {
 
   imageUrl       String?
 
+  cloudinaryPublicId String?
+  bgRemovalStatus    String?
+
   userId         String
   user           User @relation(fields: [userId], references: [id])
 

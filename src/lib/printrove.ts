@@ -120,6 +120,9 @@ export interface PrintroveOrderInput {
         back?: PrintroveSidePlacement;
     };
 
+    /** Explicit flag for plain garments without design prints */
+    isPlain?: boolean;
+
     customerName: string;
     email?: string;
     phone: string;
@@ -139,7 +142,7 @@ export async function createPrintroveOrder(
 
     if (input.design?.front) {
         designPayload.front = input.design.front;
-    } else if (input.designId && !input.design?.back) {
+    } else if (input.designId && !input.design?.back && !input.isPlain) {
         // Legacy fallback: single designId -> front print at full dimensions
         designPayload.front = {
             id: input.designId,
@@ -154,6 +157,18 @@ export async function createPrintroveOrder(
 
     if (input.design?.back) {
         designPayload.back = input.design.back;
+    }
+
+    const isPlainOrder = input.isPlain ?? (Object.keys(designPayload).length === 0);
+
+    const orderProductItem: any = {
+        product_id: input.variantId,
+        quantity: 1,
+        is_plain: isPlainOrder,
+    };
+
+    if (!isPlainOrder) {
+        orderProductItem.design = designPayload;
     }
 
     const response = await fetch(
@@ -185,18 +200,7 @@ export async function createPrintroveOrder(
                     country: "India",
                 },
 
-                order_products: [
-                    {
-                        product_id:
-                            input.variantId,
-
-                        quantity: 1,
-
-                        is_plain: false,
-
-                        design: designPayload,
-                    },
-                ],
+                order_products: [orderProductItem],
 
                 cod: false,
             }),

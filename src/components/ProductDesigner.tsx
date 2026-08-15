@@ -76,10 +76,13 @@ export default function ProductDesigner({
 
     /* ── Price computation ── */
     const numSides = (frontPlacement.enabled ? 1 : 0) + (backPlacement.enabled ? 1 : 0);
-    const totalPrice = numSides === 2 ? 649 : 499;
+    const totalPrice = numSides === 2 ? 649 : numSides === 1 ? 499 : 349;
 
-    function applyPreset(preset: "full" | "center" | "left_chest") {
-        if (preset === "full") {
+    function applyPreset(preset: "full" | "center" | "left_chest" | "plain") {
+        if (preset === "plain") {
+            setFrontPlacement((p) => ({ ...p, enabled: false }));
+            setBackPlacement((p) => ({ ...p, enabled: false }));
+        } else if (preset === "full") {
             setActivePlacement((p) => ({ ...p, normX: 0, normY: 0, normWidth: 1, normHeight: 1, enabled: true }));
         } else if (preset === "center") {
             setActivePlacement((p) => ({ ...p, normX: 0.2, normY: 0.15, normWidth: 0.6, normHeight: 0.55, enabled: true }));
@@ -90,7 +93,6 @@ export default function ProductDesigner({
     }
 
     function handleContinueClick() {
-        if (numSides === 0) return;
         const frontDims = frontPlacement.enabled
             ? toPrintroveDimensions(frontPlacement.normWidth, frontPlacement.normHeight, frontPlacement.normX, frontPlacement.normY)
             : null;
@@ -178,7 +180,7 @@ export default function ProductDesigner({
                 e.stockStatus === "in_stock"
         );
 
-    const canSubmit = selectedVariantAvailable && numSides > 0;
+    const canSubmit = selectedVariantAvailable;
 
     function handleColorChange(color: string) {
         onColorChange(color);
@@ -236,7 +238,7 @@ export default function ProductDesigner({
                             <div className="text-right flex-shrink-0 ml-2">
                                 <p className="text-xl font-black text-gray-900">₹{totalPrice}</p>
                                 <p className="text-[10px] font-semibold text-gray-500">
-                                    {numSides === 2 ? "Front + Back" : numSides === 1 ? "Single Side" : "No print selected"}
+                                    {numSides === 2 ? "Front + Back Print" : numSides === 1 ? "Single Side Print" : "Plain Garment (No Print)"}
                                 </p>
                             </div>
                         </div>
@@ -348,12 +350,18 @@ export default function ProductDesigner({
                         {/* ── Price Breakdown Box ── */}
                         <div className="mt-6 rounded-xl border border-gray-200/80 bg-gray-50 p-3.5 text-xs">
                             <div className="flex justify-between py-1 text-gray-600">
-                                <span>Base T-Shirt (Includes 1 Side)</span>
-                                <span className="font-semibold text-gray-900">₹499</span>
+                                <span>Base Garment (Plain T-Shirt)</span>
+                                <span className="font-semibold text-gray-900">₹349</span>
                             </div>
-                            {numSides === 2 && (
+                            {frontPlacement.enabled && (
+                                <div className="flex justify-between py-1 text-emerald-700 font-semibold">
+                                    <span>Front Side Custom Print</span>
+                                    <span>+₹150</span>
+                                </div>
+                            )}
+                            {backPlacement.enabled && (
                                 <div className="flex justify-between py-1 text-blue-700 font-semibold">
-                                    <span>Additional Print Side (Back)</span>
+                                    <span>Back Side Custom Print</span>
                                     <span>+₹150</span>
                                 </div>
                             )}
@@ -384,7 +392,7 @@ export default function ProductDesigner({
                             {!selectedVariantAvailable
                                 ? "Out of Stock"
                                 : numSides === 0
-                                  ? "Enable at least 1 Side"
+                                  ? "Buy Plain T-Shirt · ₹349"
                                   : `Continue · ₹${totalPrice}`}
                         </button>
                     </div>
@@ -434,6 +442,12 @@ export default function ProductDesigner({
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200/80 bg-white px-5 py-2 text-xs">
                         <div className="flex items-center gap-1.5 text-gray-600">
                             <span className="font-bold text-gray-700">📍 Presets:</span>
+                            <button
+                                onClick={() => applyPreset("plain")}
+                                className="rounded border border-gray-200 px-2 py-1 text-[11px] font-medium transition hover:border-gray-400 hover:bg-gray-50 hover:text-black"
+                            >
+                                Plain (No Print)
+                            </button>
                             <button
                                 onClick={() => applyPreset("full")}
                                 className="rounded border border-gray-200 px-2 py-1 text-[11px] font-medium transition hover:border-gray-400 hover:bg-gray-50 hover:text-black"

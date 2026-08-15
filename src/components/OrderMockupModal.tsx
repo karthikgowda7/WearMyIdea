@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { PRINT_AREA_CONFIG, MOCKUPS } from "@/lib/constants";
 
 interface OrderMockupModalProps {
     isOpen: boolean;
@@ -23,11 +24,6 @@ interface OrderMockupModalProps {
         backDimensions?: any;
     } | null;
 }
-
-const MOCKUPS: Record<string, string> = {
-    White: "/mockups/white-tshirt.png",
-    Black: "/mockups/black-tshirt.png",
-};
 
 export default function OrderMockupModal({
     isOpen,
@@ -56,7 +52,8 @@ export default function OrderMockupModal({
 
     if (!isOpen || !order) return null;
 
-    const mockupSrc = MOCKUPS[selectedColor] || MOCKUPS.Black;
+    const mockupSrc = MOCKUPS[selectedColor] || MOCKUPS.White;
+    const isBlack = selectedColor === "Black";
     const isWhite = selectedColor === "White";
 
     // Determine active side print dimensions and image
@@ -64,7 +61,7 @@ export default function OrderMockupModal({
     const sideDims = isFront
         ? (order.frontDimensions || (!order.backDimensions ? { width: 4680, height: 5880, top: 0, left: 0 } : null))
         : (order.backDimensions || null);
-    
+
     const sideImage = isFront
         ? (order.frontDesign?.imageUrl || order.design.imageUrl)
         : (order.backDesign?.imageUrl || (order.backDimensions ? order.design.imageUrl : null));
@@ -117,17 +114,15 @@ export default function OrderMockupModal({
                         <div className="mb-4 flex w-full max-w-[280px] rounded-full border border-gray-200 bg-white p-1 shadow-2xs">
                             <button
                                 onClick={() => setActiveSide("front")}
-                                className={`flex-1 rounded-full py-1.5 text-xs font-bold transition ${
-                                    activeSide === "front" ? "bg-black text-white shadow-xs" : "text-gray-600 hover:text-black"
-                                }`}
+                                className={`flex-1 rounded-full py-1.5 text-xs font-bold transition ${activeSide === "front" ? "bg-black text-white shadow-xs" : "text-gray-600 hover:text-black"
+                                    }`}
                             >
                                 Front View
                             </button>
                             <button
                                 onClick={() => setActiveSide("back")}
-                                className={`flex-1 rounded-full py-1.5 text-xs font-bold transition ${
-                                    activeSide === "back" ? "bg-black text-white shadow-xs" : "text-gray-600 hover:text-black"
-                                }`}
+                                className={`flex-1 rounded-full py-1.5 text-xs font-bold transition ${activeSide === "back" ? "bg-black text-white shadow-xs" : "text-gray-600 hover:text-black"
+                                    }`}
                             >
                                 Back View
                             </button>
@@ -139,23 +134,16 @@ export default function OrderMockupModal({
                                 src={mockupSrc}
                                 alt={`${selectedColor} T-Shirt Mockup (${activeSide})`}
                                 className="h-full w-full select-none object-contain transition-transform duration-300"
-                                style={{
-                                    transform:
-                                        selectedColor === "Black"
-                                            ? "scale(1.12) translateY(1.5%)"
-                                            : "none",
-                                }}
                             />
 
                             {/* Chest Print Area & Scaled Artwork */}
                             <div
                                 className="absolute"
                                 style={{
-                                    top: "24.5%",
-                                    left: "31.8%",
-                                    width: "36.4%",
-                                    height: "45.7%",
-                                    aspectRatio: "4680 / 5880",
+                                    top: `${PRINT_AREA_CONFIG.top}%`,
+                                    left: `${PRINT_AREA_CONFIG.left}%`,
+                                    width: `${PRINT_AREA_CONFIG.width}%`,
+                                    aspectRatio: PRINT_AREA_CONFIG.aspectRatio,
                                 }}
                             >
                                 {sideDims && sideImage ? (
@@ -171,9 +159,8 @@ export default function OrderMockupModal({
                                         <img
                                             src={sideImage}
                                             alt="Custom AI Artwork"
-                                            className={`h-full w-full object-contain ${
-                                                isWhite ? "mix-blend-multiply" : ""
-                                            }`}
+                                            className={`h-full w-full object-contain ${isWhite ? "mix-blend-multiply" : ""
+                                                }`}
                                         />
                                     </div>
                                 ) : (
