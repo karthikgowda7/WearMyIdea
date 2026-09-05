@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { UserButton, useClerk, useUser } from "@clerk/nextjs";
 
@@ -62,18 +62,12 @@ export default function ProfilePage() {
     const [saving, setSaving] = useState(false);
     const [toast, setToast] = useState<Toast>(null);
 
-    useEffect(() => { fetchProfile(); }, []);
-
-    function field(key: keyof ProfileData) {
-        return (value: string) => setForm((prev) => ({ ...prev, [key]: value }));
-    }
-
-    function showToast(type: "success" | "error", message: string) {
+    const showToast = useCallback((type: "success" | "error", message: string) => {
         setToast({ type, message });
         setTimeout(() => setToast(null), 4000);
-    }
+    }, []);
 
-    async function fetchProfile() {
+    const fetchProfile = useCallback(async () => {
         try {
             const res = await fetch("/api/profile");
             const data = await res.json();
@@ -91,6 +85,14 @@ export default function ProfilePage() {
         } finally {
             setLoading(false);
         }
+    }, [showToast]);
+
+    useEffect(() => {
+        fetchProfile();
+    }, [fetchProfile]);
+
+    function field(key: keyof ProfileData) {
+        return (value: string) => setForm((prev) => ({ ...prev, [key]: value }));
     }
 
     async function handleSave(e: React.FormEvent) {

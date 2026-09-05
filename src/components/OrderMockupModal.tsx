@@ -3,6 +3,13 @@
 import { useState, useEffect } from "react";
 import { PRINT_AREA_CONFIG, MOCKUPS } from "@/lib/constants";
 
+interface PrintDimensions {
+    width: number;
+    height: number;
+    top: number;
+    left: number;
+}
+
 interface OrderMockupModalProps {
     isOpen: boolean;
     onClose: () => void;
@@ -20,8 +27,8 @@ interface OrderMockupModalProps {
         };
         frontDesign?: { prompt: string; imageUrl?: string } | null;
         backDesign?: { prompt: string; imageUrl?: string } | null;
-        frontDimensions?: any;
-        backDimensions?: any;
+        frontDimensions?: PrintDimensions | null;
+        backDimensions?: PrintDimensions | null;
     } | null;
 }
 
@@ -30,14 +37,7 @@ export default function OrderMockupModal({
     onClose,
     order,
 }: OrderMockupModalProps) {
-    const [selectedColor, setSelectedColor] = useState<string>("Black");
     const [activeSide, setActiveSide] = useState<"front" | "back">("front");
-
-    useEffect(() => {
-        if (order?.color) {
-            setSelectedColor(order.color);
-        }
-    }, [order]);
 
     // Close modal on Escape key
     useEffect(() => {
@@ -52,8 +52,8 @@ export default function OrderMockupModal({
 
     if (!isOpen || !order) return null;
 
+    const selectedColor = order.color || "Black";
     const mockupSrc = MOCKUPS[selectedColor] || MOCKUPS.White;
-    const isBlack = selectedColor === "Black";
     const isWhite = selectedColor === "White";
 
     // Determine active side print dimensions and image

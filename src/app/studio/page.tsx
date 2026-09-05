@@ -1,14 +1,48 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
 import { resolveVariantId } from "@/lib/printrove-variants";
 import ProductDesigner, { DesignPlacementConfig } from "@/components/ProductDesigner";
 
+interface RazorpayResponse {
+    razorpay_payment_id: string;
+    razorpay_order_id: string;
+    razorpay_signature: string;
+    [key: string]: unknown;
+}
+
+interface RazorpayOptions {
+    key: string | undefined;
+    amount: number;
+    currency: string;
+    order_id: string;
+    name: string;
+    description: string;
+    handler: (response: RazorpayResponse) => void | Promise<void>;
+    prefill?: {
+        name?: string;
+        email?: string;
+        contact?: string;
+    };
+    theme?: {
+        color?: string;
+    };
+    modal?: {
+        ondismiss?: () => void;
+    };
+    [key: string]: unknown;
+}
+
+interface RazorpayInstance {
+    open: () => void;
+    on?: (event: string, handler: (response: unknown) => void) => void;
+}
+
 declare global {
     interface Window {
-        Razorpay: any;
+        Razorpay: new (options: RazorpayOptions) => RazorpayInstance;
     }
 }
 
@@ -55,7 +89,7 @@ export default function StudioPage() {
     // The ref prevents duplicate polling if loadDesigns() is called multiple times.
     const pollingIdsRef = useRef<Set<string>>(new Set());
 
-    async function pollBgRemoval(designId: string) {
+    const pollBgRemoval = useCallback(async (designId: string) => {
         if (pollingIdsRef.current.has(designId)) return;
         pollingIdsRef.current.add(designId);
 
@@ -99,7 +133,7 @@ export default function StudioPage() {
         } finally {
             pollingIdsRef.current.delete(designId);
         }
-    }
+    }, []);
 
     const [shipping, setShipping] = useState({
         customerName: "",
@@ -111,12 +145,7 @@ export default function StudioPage() {
     });
     const [saveAddress, setSaveAddress] = useState(true);
 
-    useEffect(() => {
-        loadDesigns();
-        loadProfile();
-    }, []);
-
-    async function loadProfile() {
+    const loadProfile = useCallback(async () => {
         try {
             const response = await fetch("/api/profile");
             if (response.ok) {
@@ -134,24 +163,9 @@ export default function StudioPage() {
         } catch (error) {
             console.error("Failed to load profile", error);
         }
-    }
-
-    useEffect(() => {
-        const script = document.createElement("script");
-
-        script.src =
-            "https://checkout.razorpay.com/v1/checkout.js";
-
-        script.async = true;
-
-        document.body.appendChild(script);
-
-        return () => {
-            document.body.removeChild(script);
-        };
     }, []);
 
-    async function loadDesigns() {
+    const loadDesigns = useCallback(async () => {
         try {
             setDesignsLoading(true);
             const response = await fetch("/api/generate-design");
@@ -170,7 +184,27 @@ export default function StudioPage() {
         } finally {
             setDesignsLoading(false);
         }
-    }
+    }, [pollBgRemoval]);
+
+    useEffect(() => {
+        loadDesigns();
+        loadProfile();
+    }, [loadDesigns, loadProfile]);
+
+    useEffect(() => {
+        const script = document.createElement("script");
+
+        script.src =
+            "https://checkout.razorpay.com/v1/checkout.js";
+
+        script.async = true;
+
+        document.body.appendChild(script);
+
+        return () => {
+            document.body.removeChild(script);
+        };
+    }, []);
 
     async function handleGenerate() {
         if (!prompt.trim()) return;
@@ -335,7 +369,7 @@ export default function StudioPage() {
                         "Custom AI T-Shirt",
 
                     handler: async function (
-                        response: any
+                        response: RazorpayResponse
                     ) {
                         const verifyResponse =
                             await fetch(

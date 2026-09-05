@@ -10,7 +10,8 @@ export async function GET() {
         fs.copyFileSync(whitePath, blackPath);
         
         return NextResponse.json({ success: true, message: "Copied successfully" });
-    } catch (error: any) {
-        return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : "Unknown error occurred";
+        return NextResponse.json({ success: false, error: message }, { status: 500 });
     }
 }

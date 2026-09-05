@@ -115,8 +115,6 @@ export default function ProductDesigner({
     /* Fetch stock once when the modal mounts. */
     useEffect(() => {
         let cancelled = false;
-        setStockLoading(true);
-        setStockError(false);
 
         fetch("/api/printrove-stock")
             .then((res) => {

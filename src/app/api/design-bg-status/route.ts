@@ -3,6 +3,16 @@ import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/prisma";
 import cloudinary from "@/lib/cloudinary";
 
+interface CloudinaryResource {
+    info?: {
+        background_removal?: {
+            cloudinary_ai?: { status?: string };
+            pixelz?: { status?: string };
+        };
+    };
+    secure_url?: string;
+}
+
 /**
  * GET /api/design-bg-status?designId=xxx
  *
@@ -71,12 +81,14 @@ export async function GET(req: Request) {
                 design.cloudinaryPublicId
             );
 
+            const res = resource as unknown as CloudinaryResource;
+
             // Cloudinary AI add-on status
-            const aiStatus: string | undefined = (resource as any)?.info
+            const aiStatus: string | undefined = res?.info
                 ?.background_removal?.cloudinary_ai?.status;
 
             // Fallback for older images that used pixelz
-            const pixelzStatus: string | undefined = (resource as any)?.info
+            const pixelzStatus: string | undefined = res?.info
                 ?.background_removal?.pixelz?.status;
 
             const bgStatus = aiStatus || pixelzStatus || "pending";
@@ -87,7 +99,7 @@ export async function GET(req: Request) {
 
             if (bgStatus === "complete") {
                 const transparentUrl: string =
-                    (resource as any).secure_url ?? design.imageUrl;
+                    res?.secure_url ?? design.imageUrl ?? "";
 
                 // Persist the transparent URL and mark as complete
                 await prisma.design.update({

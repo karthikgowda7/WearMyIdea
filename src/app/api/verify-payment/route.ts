@@ -6,6 +6,7 @@ import {
     getPrintroveToken,
     uploadDesignFromUrl,
     createPrintroveOrder,
+    PrintroveSidePlacement,
 } from "@/lib/printrove";
 
 /**
@@ -115,7 +116,7 @@ export async function POST(req: Request) {
             const designName = `WMI-${order.id.slice(-8)}`;
             let printroveFrontId: number | null = null;
             let printroveBackId: number | null = null;
-            const designConfig: { front?: any; back?: any } = {};
+            const designConfig: { front?: PrintroveSidePlacement; back?: PrintroveSidePlacement } = {};
 
             const isPlainGarment = !frontPlacement?.enabled && !backPlacement?.enabled;
 

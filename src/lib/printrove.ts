@@ -161,7 +161,17 @@ export async function createPrintroveOrder(
 
     const isPlainOrder = input.isPlain ?? (Object.keys(designPayload).length === 0);
 
-    const orderProductItem: any = {
+    interface OrderProductItem {
+        product_id: number;
+        quantity: number;
+        is_plain: boolean;
+        design?: {
+            front?: PrintroveSidePlacement;
+            back?: PrintroveSidePlacement;
+        };
+    }
+
+    const orderProductItem: OrderProductItem = {
         product_id: input.variantId,
         quantity: 1,
         is_plain: isPlainOrder,

@@ -5,6 +5,7 @@ import {
     getPrintroveToken,
     uploadDesignFromUrl,
     createPrintroveOrder,
+    PrintroveSidePlacement,
 } from "@/lib/printrove";
 
 /**
@@ -114,7 +115,7 @@ export async function POST(req: Request) {
             // Upload designs or reuse existing Printrove design IDs for front/back
             let printroveFrontId = order.printroveFrontDesignId || ((order.frontDimensions || !order.backDimensions) ? order.printroveDesignId : null);
             let printroveBackId = order.printroveBackDesignId || ((order.backDimensions && !order.frontDimensions) ? order.printroveDesignId : null);
-            const designConfig: { front?: any; back?: any } = {};
+            const designConfig: { front?: PrintroveSidePlacement; back?: PrintroveSidePlacement } = {};
             const designName = `WMI-${order.id.slice(-8)}`;
 
             if (order.frontDimensions !== null || (!order.backDimensions && order.frontDimensions === null)) {
@@ -125,7 +126,7 @@ export async function POST(req: Request) {
                 }
                 designConfig.front = {
                     id: printroveFrontId,
-                    dimensions: (order.frontDimensions as any) || { width: 4680, height: 5880, top: 0, left: 0 },
+                    dimensions: (order.frontDimensions as unknown as PrintroveSidePlacement["dimensions"]) || { width: 4680, height: 5880, top: 0, left: 0 },
                 };
             }
 
@@ -141,7 +142,7 @@ export async function POST(req: Request) {
                 }
                 designConfig.back = {
                     id: printroveBackId,
-                    dimensions: (order.backDimensions as any) || { width: 4680, height: 5880, top: 0, left: 0 },
+                    dimensions: (order.backDimensions as unknown as PrintroveSidePlacement["dimensions"]) || { width: 4680, height: 5880, top: 0, left: 0 },
                 };
             }
 
