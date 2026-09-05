@@ -66,74 +66,66 @@ export async function GET() {
                 catalogRes.status,
                 await catalogRes.text().catch(() => "")
             );
-            // Return all-in-stock fallback so the UI stays usable
             return NextResponse.json(allInStockFallback());
         }
 
         const catalog = await catalogRes.json();
 
-        /* 4. Extract child products from the response. */
-        console.log(
-            "[printrove-stock] response top-level keys:",
-            Object.keys(catalog ?? {})
-        );
-
-        type PrintroveChild = {
+        /* 4. Extract variants from the response. */
+        type PrintroveVariant = {
             id: number;
             name?: string;
-            is_active?: boolean;
-            in_stock?: boolean;
+            color?: string;
+            size?: string;
             stock_status?: string;
+            in_stock?: boolean;
+            is_active?: boolean;
         };
 
-        const children: PrintroveChild[] =
-            // Actual Printrove shape: { status, product: { children: [...] } }
-            catalog?.product?.children ??
-            // Legacy / alternative shapes kept as fallbacks
-            catalog?.data?.children ??
-            catalog?.data ??
-            catalog?.variants ??
-            [];
+        const variants: PrintroveVariant[] = catalog?.product?.variants ?? [];
 
-        if (!Array.isArray(children) || children.length === 0) {
+        if (!Array.isArray(variants) || variants.length === 0) {
             console.warn(
-                "[printrove-stock] No child products found. product keys:",
+                "[printrove-stock] No variants found. product keys:",
                 catalog?.product ? Object.keys(catalog.product) : "N/A"
             );
             return NextResponse.json(allInStockFallback());
         }
 
-        /* 5. Parse each child to determine color, size, and stock. */
+        /* 5. Parse each variant to determine color, size, and stock. */
         const stock: StockEntry[] = [];
 
-        for (const child of children) {
-            const parsed = child.name ? parseColorSize(child.name) : null;
-            if (!parsed) continue;
+        for (const variant of variants) {
+            let color = variant.color;
+            let size = variant.size;
+
+            if (!color || !size) {
+                const parsed = variant.name ? parseColorSize(variant.name) : null;
+                if (!parsed) continue;
+                color = parsed.color;
+                size = parsed.size;
+            }
 
             let stockStatus: StockEntry["stockStatus"] = "in_stock";
 
-            if (typeof child.stock_status === "string") {
-                stockStatus =
-                    child.stock_status === "in_stock" ? "in_stock" : "out_of_stock";
-            } else if (typeof child.in_stock === "boolean") {
-                stockStatus = child.in_stock ? "in_stock" : "out_of_stock";
-            } else if (typeof child.is_active === "boolean") {
-                stockStatus = child.is_active ? "in_stock" : "out_of_stock";
+            if (typeof variant.stock_status === "string") {
+                stockStatus = variant.stock_status === "in_stock" ? "in_stock" : "out_of_stock";
+            } else if (typeof variant.in_stock === "boolean") {
+                stockStatus = variant.in_stock ? "in_stock" : "out_of_stock";
+            } else if (typeof variant.is_active === "boolean") {
+                stockStatus = variant.is_active ? "in_stock" : "out_of_stock";
             }
 
             stock.push({
-                variantId: child.id,
-                color: parsed.color,
-                size: parsed.size,
+                variantId: variant.id,
+                color,
+                size,
                 stockStatus,
             });
         }
 
         if (stock.length === 0) {
-            console.warn(
-                "[printrove-stock] No variants matched color+size parsing. Sample names:",
-                children.slice(0, 3).map((c) => c.name ?? "(no name)")
-            );
+            console.warn("[printrove-stock] No variants matched color/size logic.");
             return NextResponse.json(allInStockFallback());
         }
 
@@ -144,7 +136,6 @@ export async function GET() {
         });
     } catch (err) {
         console.error("[printrove-stock] error", err);
-        // On error, return all-in-stock so the user can still order
         return NextResponse.json(allInStockFallback());
     }
 }

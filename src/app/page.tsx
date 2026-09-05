@@ -4,59 +4,61 @@ import { useUser, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 
 function CtaButton({ label }: { label: string }) {
-  const { isSignedIn } = useUser();
+  const { isLoaded, isSignedIn } = useUser();
   const router = useRouter();
 
-  if (isSignedIn) {
+  // Render the signed-out state by default until Clerk loads (prevents hydration mismatch)
+  if (!isLoaded || !isSignedIn) {
     return (
-      <button
-        onClick={() => router.push("/studio")}
-        className="w-full rounded-xl bg-black px-8 py-3.5 text-sm font-semibold text-white shadow-lg shadow-black/10 transition hover:bg-gray-800 hover:shadow-xl sm:w-auto"
-      >
-        {label}
-      </button>
+      <SignUpButton mode="redirect" fallbackRedirectUrl="/studio" forceRedirectUrl="/studio">
+        <button className="w-full rounded-xl bg-black px-8 py-3.5 text-sm font-semibold text-white shadow-lg shadow-black/10 transition hover:bg-gray-800 hover:shadow-xl sm:w-auto">
+          {label}
+        </button>
+      </SignUpButton>
     );
   }
 
   return (
-    <SignUpButton mode="redirect" fallbackRedirectUrl="/studio" forceRedirectUrl="/studio">
-      <button className="w-full rounded-xl bg-black px-8 py-3.5 text-sm font-semibold text-white shadow-lg shadow-black/10 transition hover:bg-gray-800 hover:shadow-xl sm:w-auto">
-        {label}
-      </button>
-    </SignUpButton>
+    <button
+      onClick={() => router.push("/studio")}
+      className="w-full rounded-xl bg-black px-8 py-3.5 text-sm font-semibold text-white shadow-lg shadow-black/10 transition hover:bg-gray-800 hover:shadow-xl sm:w-auto"
+    >
+      {label}
+    </button>
   );
 }
 
 function NavActions() {
-  const { isSignedIn } = useUser();
+  const { isLoaded, isSignedIn } = useUser();
   const router = useRouter();
 
-  if (isSignedIn) {
+  // Render the signed-out state by default until Clerk loads (prevents hydration mismatch)
+  if (!isLoaded || !isSignedIn) {
     return (
       <div className="flex items-center gap-3">
-        <button
-          onClick={() => router.push("/studio")}
-          className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white transition hover:bg-gray-800"
-        >
-          Open Studio
-        </button>
-        <UserButton />
+        <SignInButton mode="redirect" fallbackRedirectUrl="/studio">
+          <button className="rounded-lg px-4 py-2 text-sm font-medium text-gray-600 transition hover:text-black">
+            Sign In
+          </button>
+        </SignInButton>
+        <SignUpButton mode="redirect" fallbackRedirectUrl="/studio" forceRedirectUrl="/studio">
+          <button className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white transition hover:bg-gray-800">
+            Get Started
+          </button>
+        </SignUpButton>
       </div>
     );
   }
 
   return (
     <div className="flex items-center gap-3">
-      <SignInButton mode="redirect" fallbackRedirectUrl="/studio">
-        <button className="rounded-lg px-4 py-2 text-sm font-medium text-gray-600 transition hover:text-black">
-          Sign In
-        </button>
-      </SignInButton>
-      <SignUpButton mode="redirect" fallbackRedirectUrl="/studio" forceRedirectUrl="/studio">
-        <button className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white transition hover:bg-gray-800">
-          Get Started
-        </button>
-      </SignUpButton>
+      <button
+        onClick={() => router.push("/studio")}
+        className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white transition hover:bg-gray-800"
+      >
+        Open Studio
+      </button>
+      <UserButton />
     </div>
   );
 }
