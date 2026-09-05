@@ -1,36 +1,135 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# WearMyIdea
 
-## Getting Started
+Full-stack AI-powered custom t-shirt platform. Users describe an idea in plain text, AI generates print-ready artwork, and the finished garment is printed and delivered — end to end.
 
-First, run the development server:
+**Live:** [wearmyidea.vercel.app](https://wearmyidea.vercel.app)
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+---
+
+## How It Works
+
+```
+User prompt → Gemini (prompt engineering) → Pollinations (image gen) → Cloudinary (hosting + bg removal) → Interactive mockup preview → Razorpay checkout → Printrove fulfillment API → Delivered
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+1. User enters a text description (e.g. *"samurai cat under cherry blossoms"*)
+2. **Gemini 2.5 Flash** rewrites the prompt into a DTG-optimized image generation prompt
+3. **Pollinations API** generates the artwork with automatic background isolation
+4. Image is uploaded to **Cloudinary** with AI background removal queued
+5. User previews the design on a **real-time t-shirt mockup** — drag, resize, place on front/back
+6. User selects color (White/Black), size (S–XL), enters shipping details
+7. **Razorpay** processes the payment with server-side signature verification
+8. **Printrove** fulfillment API receives the order — design upload, order creation, tracking
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+---
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Tech Stack
 
-## Learn More
+| Layer | Technology |
+|---|---|
+| Framework | Next.js 15 (App Router, React 19) |
+| Auth | Clerk |
+| Database | PostgreSQL (Neon) via Prisma ORM |
+| AI — Prompt Enhancement | Google Gemini 2.5 Flash |
+| AI — Image Generation | Pollinations (Flux/Turbo models) |
+| Image Processing | Cloudinary (hosting, AI background removal) |
+| Payments | Razorpay (server-side signature verification) |
+| Fulfillment | Printrove API (DTG print-on-demand) |
+| Styling | Tailwind CSS 4 |
+| Deployment | Vercel |
 
-To learn more about Next.js, take a look at the following resources:
+---
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Architecture
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```
+src/
+├── app/
+│   ├── page.tsx                    # Landing page
+│   ├── studio/page.tsx             # Design studio (prompt → generate → preview → buy)
+│   ├── orders/page.tsx             # Order history with mockup preview + retry
+│   ├── profile/page.tsx            # User profile & saved shipping address
+│   └── api/
+│       ├── generate-design/        # Gemini prompt enhancement → Pollinations → Cloudinary
+│       ├── design-bg-status/       # Polls Cloudinary for background removal completion
+│       ├── create-order/           # Creates Razorpay order
+│       ├── verify-payment/         # Verifies signature → saves order → Printrove fulfillment
+│       ├── retry-fulfillment/      # Retries failed Printrove orders (idempotent)
+│       ├── orders/                 # Fetches user's order history
+│       ├── profile/                # GET/PUT user profile & address
+│       └── printrove-stock/        # Real-time stock availability from Printrove catalog
+├── components/
+│   ├── ProductDesigner.tsx         # Interactive design placement (drag/resize on mockup)
+│   ├── TShirtPreview.tsx           # Real-time t-shirt mockup renderer
+│   └── OrderMockupModal.tsx        # Post-order mockup preview with front/back toggle
+├── lib/
+│   ├── prisma.ts                   # Prisma client (Neon serverless adapter)
+│   ├── cloudinary.ts               # Upload pipeline with retry + bg removal
+│   ├── printrove.ts                # Token auth, design upload, order creation
+│   ├── printrove-variants.ts       # Color/size → variant ID mapping
+│   ├── razorpay.ts                 # Razorpay client
+│   └── constants.ts                # Print area calibration (4680×5880px at 300 DPI)
+└── prisma/
+    └── schema.prisma               # User, Design, Order models
+```
 
-## Deploy on Vercel
+---
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Key Engineering Decisions
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **Two-phase background removal**: Cloudinary AI bg removal is async (5–30s). Instead of blocking the API route (Vercel's 60s limit), the design is saved immediately and the client polls a lightweight status endpoint every 5s.
+
+- **Multi-model fallback**: Gemini prompt enhancement cascades through `gemini-2.5-flash → gemini-2.0-flash → gemini-2.0-flash-lite`. Image generation cascades through Pollinations Turbo → Flux → default model → reduced resolution.
+
+- **Resilient fulfillment**: Payment and fulfillment are decoupled. If Printrove fails (e.g. insufficient credits), the payment still succeeds and the error is persisted. Users can retry fulfillment from the orders page.
+
+- **Normalized design placement**: The interactive mockup designer stores positions as normalized `[0..1]` coordinates, then converts to Printrove's pixel space (4680×5880px) at order time — ensuring print fidelity regardless of screen size.
+
+---
+
+## Local Development
+
+```bash
+git clone https://github.com/karthikgowda7/WearMyIdea.git
+cd WearMyIdea
+npm install
+```
+
+Create `.env.local`:
+
+```env
+# Auth
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=
+CLERK_SECRET_KEY=
+
+# Database
+DATABASE_URL=
+
+# AI
+GEMINI_API_KEY=
+
+# Image hosting
+CLOUDINARY_CLOUD_NAME=
+CLOUDINARY_API_KEY=
+CLOUDINARY_API_SECRET=
+
+# Payments
+RAZORPAY_KEY_ID=
+NEXT_PUBLIC_RAZORPAY_KEY_ID=
+RAZORPAY_KEY_SECRET=
+
+# Fulfillment
+PRINTROVE_EMAIL=
+PRINTROVE_PASSWORD=
+```
+
+```bash
+npx prisma migrate dev
+npm run dev
+```
+
+---
+
+## License
+
+MIT
