@@ -201,10 +201,14 @@ export async function createPrintroveOrder(
                 customer: {
                     name: input.customerName,
                     email: input.email,
-                    number: input.phone,
+                    // Printrove expects `number` as an integer (10-digit Indian phone)
+                    number: parseInt(input.phone.replace(/\D/g, ""), 10) || input.phone,
                     address1: input.addressLine1,
+                    // address2 is required by Printrove (3-50 chars). We don't collect
+                    // a separate address line 2, so we reuse city as a safe fallback.
                     address2: input.city,
-                    pincode: input.pincode,
+                    // Printrove expects `pincode` as an integer
+                    pincode: parseInt(input.pincode, 10) || input.pincode,
                     state: input.state,
                     city: input.city,
                     country: "India",

@@ -87,6 +87,43 @@ src/
 
 ---
 
+## Edge Case Handling
+
+Real-world integrations fail. This project is built to handle those failures gracefully — no customer payment is ever lost, and every failure is recoverable.
+
+### Decoupled Payment & Fulfillment
+
+Payment (Razorpay) and print fulfillment (Printrove) are **intentionally decoupled**. The system verifies the payment first, persists the order to the database, and *then* attempts fulfillment as a separate step. If the third-party print API fails for any reason, the customer's payment remains safe.
+
+**Why this matters:** Third-party APIs fail — insufficient merchant credits, rate limits, network timeouts, scheduled maintenance. A naive implementation that rolls back payment on fulfillment failure would lose the sale entirely. This architecture ensures zero revenue loss.
+
+### Automatic Error Capture & One-Click Retry
+
+When Printrove fulfillment fails, the system:
+
+1. **Captures the exact error** from Printrove's API response and persists it to the database
+2. **Updates order status** to `FULFILLMENT_FAILED` (not a generic error — the customer sees exactly what went wrong)
+3. **Surfaces a retry action** directly in the customer's order dashboard
+
+<p align="center">
+  <img src="public/screenshots/fulfillment-failed-retry.png" alt="Fulfillment failed state with retry button and detailed error message" width="820" />
+</p>
+
+<p align="center"><em>The order card shows the exact Printrove error, reassures the customer their payment is safe, and provides a one-click retry button.</em></p>
+
+### Idempotent Retry Logic
+
+The retry endpoint (`/api/retry-fulfillment`) includes multiple safety guards to prevent duplicate orders:
+
+- **Ownership check** — only the order's owner (matched via Clerk `userId`) can trigger a retry
+- **Idempotency guard** — if Printrove already assigned an order ID, the retry is rejected with a `409 Conflict` to prevent duplicate fulfillment
+- **State validation** — only orders in `FULFILLMENT_FAILED` status can be retried
+- **Design reuse** — if the design was already uploaded to Printrove before the failure, the existing Printrove design ID is reused instead of re-uploading
+
+### Live Order Status Sync
+
+Once an order is successfully placed with Printrove, the system automatically syncs the latest status (Processing → Shipped → Delivered) and tracking numbers from Printrove's API every time the customer visits their orders page — no manual status updates needed.
+
 ## Local Development
 
 ```bash
