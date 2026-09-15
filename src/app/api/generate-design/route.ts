@@ -166,15 +166,15 @@ ${prompt}
         const seed = Math.floor(Math.random() * 2147483647);
         console.log(`[Pollinations] Generated valid 32-bit integer seed: ${seed} (Valid <= 2147483647: ${seed <= 2147483647})`);
 
-        // Try high-speed, high-availability model (turbo) first to prevent 500 server queue timeouts,
-        // then fallback to standard flux, default parameters, and reduced resolution/prompt safety nets.
+        // Try higher resolution (1536px) first for better print quality on DTG (target: 4680×5880px).
+        // If the model rejects 1536, cascade falls through to proven 1024px.
         // All candidate URLs reuse the EXACT SAME valid deterministic seed across retries.
         // negative_prompt is included on all URLs to suppress gradient/vignette/scene backgrounds.
         const pollinationsUrls = [
+            `https://image.pollinations.ai/prompt/${encodedPrompt}?width=1536&height=1536&nologo=true&model=turbo&seed=${seed}&negative_prompt=${encodedNegative}`,
+            `https://image.pollinations.ai/prompt/${encodedPrompt}?width=1536&height=1536&nologo=true&model=flux&seed=${seed}&negative_prompt=${encodedNegative}`,
             `https://image.pollinations.ai/prompt/${encodedPrompt}?width=1024&height=1024&nologo=true&model=turbo&seed=${seed}&negative_prompt=${encodedNegative}`,
-            `https://image.pollinations.ai/prompt/${encodedPrompt}?width=1024&height=1024&nologo=true&model=flux&seed=${seed}&negative_prompt=${encodedNegative}`,
-            `https://image.pollinations.ai/prompt/${encodedPrompt}?width=1024&height=1024&nologo=true&seed=${seed}&negative_prompt=${encodedNegative}`,
-            `https://image.pollinations.ai/prompt/${shortEncodedPrompt}?width=768&height=768&nologo=true&model=turbo&seed=${seed}&negative_prompt=${encodedNegative}`,
+            `https://image.pollinations.ai/prompt/${shortEncodedPrompt}?width=1024&height=1024&nologo=true&model=turbo&seed=${seed}&negative_prompt=${encodedNegative}`,
         ];
 
         const { url: cloudinaryUrl, publicId: cloudinaryPublicId } =

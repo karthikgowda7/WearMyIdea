@@ -124,49 +124,6 @@ The retry endpoint (`/api/retry-fulfillment`) includes multiple safety guards to
 
 Once an order is successfully placed with Printrove, the system automatically syncs the latest status (Processing → Shipped → Delivered) and tracking numbers from Printrove's API every time the customer visits their orders page — no manual status updates needed.
 
-## Local Development
-
-```bash
-git clone https://github.com/karthikgowda7/WearMyIdea.git
-cd WearMyIdea
-npm install
-```
-
-Create `.env.local`:
-
-```env
-# Auth
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=
-CLERK_SECRET_KEY=
-
-# Database
-DATABASE_URL=
-
-# AI
-GEMINI_API_KEY=
-
-# Image hosting
-CLOUDINARY_CLOUD_NAME=
-CLOUDINARY_API_KEY=
-CLOUDINARY_API_SECRET=
-
-# Payments
-RAZORPAY_KEY_ID=
-NEXT_PUBLIC_RAZORPAY_KEY_ID=
-RAZORPAY_KEY_SECRET=
-
-# Fulfillment
-PRINTROVE_EMAIL=
-PRINTROVE_PASSWORD=
-```
-
-```bash
-npx prisma migrate dev
-npm run dev
-```
-
----
-
 ## License
 
 MIT
