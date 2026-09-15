@@ -2,7 +2,7 @@
 
 Full-stack AI-powered custom t-shirt platform. Users describe an idea in plain text, AI generates print-ready artwork, and the finished garment is printed and delivered — end to end.
 
-**Live:** [wearmyidea.vercel.app](https://wearmyidea.vercel.app)
+**Live:** [wear-my-idea.vercel.app](https://wear-my-idea.vercel.app)
 
 ---
 
