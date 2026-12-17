@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { OrderStatus } from "@prisma/client";
+import { GenerationStatus, OrderStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { enqueueFulfillmentJob } from "@/lib/qstash";
+import { enqueueFulfillmentJob, enqueueGenerationJob } from "@/lib/qstash";
 
 /**
  * GET /api/cron/sweep-stuck-orders
@@ -54,10 +54,55 @@ export async function GET(req: Request) {
             }
         }
 
+        // Lease / visibility timeout: recover GenerationJobs stuck in RUNNING > 5 min.
+        const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
+        const stuckJobs = await prisma.generationJob.findMany({
+            where: {
+                status: GenerationStatus.RUNNING,
+                startedAt: { lt: fiveMinutesAgo },
+            },
+            select: { id: true, attemptCount: true },
+        });
+
+        let jobsRequeued = 0;
+        let jobsFailed = 0;
+        for (const job of stuckJobs) {
+            try {
+                if (job.attemptCount >= 3) {
+                    await prisma.generationJob.updateMany({
+                        where: { id: job.id, status: GenerationStatus.RUNNING },
+                        data: {
+                            status: GenerationStatus.FAILED,
+                            error: "timed out",
+                            finishedAt: new Date(),
+                        },
+                    });
+                    jobsFailed++;
+                } else {
+                    const reset = await prisma.generationJob.updateMany({
+                        where: { id: job.id, status: GenerationStatus.RUNNING },
+                        data: { status: GenerationStatus.QUEUED },
+                    });
+                    if (reset.count === 1) {
+                        await enqueueGenerationJob(
+                            job.id,
+                            `${job.id}-sweep-${job.attemptCount}`
+                        );
+                        jobsRequeued++;
+                    }
+                }
+            } catch (err) {
+                console.error(`[sweep-stuck-orders] Failed to recover job ${job.id}:`, err);
+            }
+        }
+
         return NextResponse.json({
             ok: true,
             found: stuckOrders.length,
             enqueued,
+            stuckJobsFound: stuckJobs.length,
+            jobsRequeued,
+            jobsFailed,
         });
     } catch (error) {
         console.error("[sweep-stuck-orders]", error);

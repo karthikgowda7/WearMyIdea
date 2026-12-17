@@ -2,6 +2,7 @@ import {
     PRINTROVE_PRINT_WIDTH,
     PRINTROVE_PRINT_HEIGHT,
 } from "./printrove-variants";
+import { redis } from "@/lib/redis";
 
 /**
  * Typed Printrove HTTP error so the QStash worker can classify
@@ -18,15 +19,20 @@ export class PrintroveApiError extends Error {
 }
 
 // ── Token caching ──────────────────────────────────────────────────────────
-// Printrove tokens are long-lived (~1 year) but we cache for 1 hour
-// to avoid hitting the auth endpoint on every API call.
-let cachedToken: string | null = null;
-let tokenExpiresAt = 0;
+// Serverless instances don't share memory, so we cache the Printrove token in
+// Redis (TTL 3300s, just under 1h) instead of a module-level variable.
+const PRINTROVE_TOKEN_KEY = "printrove:token";
+const PRINTROVE_TOKEN_TTL_SEC = 3300;
 
-/** Authenticate with Printrove and return an access token (cached). */
+/** Authenticate with Printrove and return an access token (cached in Redis). */
 export async function getPrintroveToken(): Promise<string> {
-    if (cachedToken && Date.now() < tokenExpiresAt) {
-        return cachedToken;
+    try {
+        const cached = await redis.get<string>(PRINTROVE_TOKEN_KEY);
+        if (cached) {
+            return cached;
+        }
+    } catch (err) {
+        console.warn("[printrove] Redis token read failed, fetching fresh:", err);
     }
 
     const response = await fetch(
@@ -53,11 +59,15 @@ export async function getPrintroveToken(): Promise<string> {
     }
 
     const data = await response.json();
-    cachedToken = data.access_token;
-    // Cache for 1 hour
-    tokenExpiresAt = Date.now() + 60 * 60 * 1000;
+    const token: string = data.access_token;
 
-    return cachedToken!;
+    try {
+        await redis.set(PRINTROVE_TOKEN_KEY, token, { ex: PRINTROVE_TOKEN_TTL_SEC });
+    } catch (err) {
+        console.warn("[printrove] Redis token write failed:", err);
+    }
+
+    return token;
 }
 
 // ── Design upload ──────────────────────────────────────────────────────────

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { getPrintroveToken } from "@/lib/printrove";
+import { redis } from "@/lib/redis";
+
+const STOCK_CACHE_KEY = "stock:460";
+const STOCK_CACHE_TTL_SEC = 300;
 
 /** Minimal stock shape returned to the frontend. */
 export interface StockEntry {
@@ -45,7 +49,25 @@ export async function GET() {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
 
-        /* 2. Authenticate with Printrove */
+        /* 2. Cache-aside lookup in Redis */
+        try {
+            const cached = await redis.get<StockEntry[]>(STOCK_CACHE_KEY);
+            if (Array.isArray(cached) && cached.length > 0) {
+                redis.incr("stats:stock:hit").catch(() => {});
+                return NextResponse.json(cached, {
+                    headers: {
+                        "Cache-Control": "public, s-maxage=300, stale-while-revalidate=60",
+                        "X-Cache": "HIT",
+                    },
+                });
+            }
+        } catch (err) {
+            console.warn("[printrove-stock] Redis read failed:", err);
+        }
+
+        redis.incr("stats:stock:miss").catch(() => {});
+
+        /* 3. Authenticate with Printrove */
         const token = await getPrintroveToken();
 
         /* 3. Fetch catalog product variants */
@@ -129,9 +151,16 @@ export async function GET() {
             return NextResponse.json(allInStockFallback());
         }
 
+        try {
+            await redis.set(STOCK_CACHE_KEY, stock, { ex: STOCK_CACHE_TTL_SEC });
+        } catch (err) {
+            console.warn("[printrove-stock] Redis write failed:", err);
+        }
+
         return NextResponse.json(stock, {
             headers: {
                 "Cache-Control": "public, s-maxage=300, stale-while-revalidate=60",
+                "X-Cache": "MISS",
             },
         });
     } catch (err) {

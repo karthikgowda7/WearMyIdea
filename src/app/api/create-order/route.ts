@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { razorpay } from "@/lib/razorpay";
 import { calculatePrice } from "@/lib/pricing";
 import { resolveVariantId } from "@/lib/printrove-variants";
+import { paymentLimiter, checkLimit } from "@/lib/rateLimit";
 
 const dimensionsSchema = z.object({
     width: z.number().int().positive(),
@@ -53,6 +54,14 @@ export async function POST(req: Request) {
         const { userId } = await auth();
         if (!userId) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        }
+
+        const limit = await checkLimit(paymentLimiter, userId);
+        if (!limit.ok) {
+            return NextResponse.json(
+                { error: "Too many requests" },
+                { status: 429, headers: limit.headers }
+            );
         }
 
         const body = await req.json();

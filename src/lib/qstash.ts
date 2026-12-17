@@ -67,14 +67,17 @@ export async function enqueueFulfillmentJob(
  * Uses `jobId` as `deduplicationId` with `retries: 3` and DLQ callback
  * `/api/jobs/generate-failed`.
  */
-export async function enqueueGenerationJob(jobId: string) {
+export async function enqueueGenerationJob(
+    jobId: string,
+    deduplicationId: string = jobId
+) {
     const client = getQStashClient();
     const baseUrl = getBaseUrl();
 
     return client.publishJSON({
         url: `${baseUrl}/api/jobs/generate`,
         body: { jobId },
-        deduplicationId: jobId,
+        deduplicationId,
         retries: 3,
         failureCallback: `${baseUrl}/api/jobs/generate-failed`,
     });

@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { razorpay } from "@/lib/razorpay";
 import { markOrderPaid } from "@/lib/orders";
 import { enqueueFulfillmentJob } from "@/lib/qstash";
+import { paymentLimiter, checkLimit } from "@/lib/rateLimit";
 
 const verifyPaymentSchema = z.object({
     razorpay_order_id: z.string().min(1),
@@ -52,6 +53,14 @@ export async function POST(req: Request) {
         const { userId } = await auth();
         if (!userId) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        }
+
+        const limit = await checkLimit(paymentLimiter, userId);
+        if (!limit.ok) {
+            return NextResponse.json(
+                { success: false, error: "Too many requests" },
+                { status: 429, headers: limit.headers }
+            );
         }
 
         const body = await req.json();

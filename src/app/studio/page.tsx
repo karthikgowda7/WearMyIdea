@@ -319,6 +319,12 @@ export default function StudioPage() {
 
             const data = await response.json();
 
+            if (response.status === 429) {
+                const retryAfter = response.headers.get("Retry-After") || "60";
+                showNotification("error", `Too many requests, try again in ${retryAfter}s`);
+                return;
+            }
+
             if (!response.ok || !data?.jobId) {
                 showNotification("error", data?.error || "Failed to queue design generation.");
                 return;
@@ -443,6 +449,12 @@ export default function StudioPage() {
             });
 
             const order = await response.json();
+
+            if (response.status === 429) {
+                const retryAfter = response.headers.get("Retry-After") || "60";
+                showNotification("error", `Too many requests, try again in ${retryAfter}s`);
+                return;
+            }
 
             if (!response.ok) {
                 showNotification("error", order?.error || "Failed to create payment order.");

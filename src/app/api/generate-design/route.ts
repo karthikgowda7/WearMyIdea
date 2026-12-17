@@ -4,6 +4,7 @@ import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { enqueueGenerationJob } from "@/lib/qstash";
+import { aiLimiter, aiDailyLimiter, checkLimit } from "@/lib/rateLimit";
 
 const createGenerationSchema = z.object({
     prompt: z
@@ -21,6 +22,22 @@ export async function GET() {
             return NextResponse.json(
                 { error: "Unauthorized" },
                 { status: 401 }
+            );
+        }
+
+        const burst = await checkLimit(aiLimiter, userId);
+        if (!burst.ok) {
+            return NextResponse.json(
+                { error: "Too many requests" },
+                { status: 429, headers: burst.headers }
+            );
+        }
+
+        const daily = await checkLimit(aiDailyLimiter, userId);
+        if (!daily.ok) {
+            return NextResponse.json(
+                { error: "Daily generation limit reached" },
+                { status: 429, headers: daily.headers }
             );
         }
 
@@ -72,6 +89,22 @@ export async function POST(req: Request) {
             return NextResponse.json(
                 { error: "Unauthorized" },
                 { status: 401 }
+            );
+        }
+
+        const burst = await checkLimit(aiLimiter, userId);
+        if (!burst.ok) {
+            return NextResponse.json(
+                { error: "Too many requests" },
+                { status: 429, headers: burst.headers }
+            );
+        }
+
+        const daily = await checkLimit(aiDailyLimiter, userId);
+        if (!daily.ok) {
+            return NextResponse.json(
+                { error: "Daily generation limit reached" },
+                { status: 429, headers: daily.headers }
             );
         }
 
@@ -157,6 +190,22 @@ export async function DELETE(req: Request) {
             return NextResponse.json(
                 { error: "Unauthorized" },
                 { status: 401 }
+            );
+        }
+
+        const burst = await checkLimit(aiLimiter, userId);
+        if (!burst.ok) {
+            return NextResponse.json(
+                { error: "Too many requests" },
+                { status: 429, headers: burst.headers }
+            );
+        }
+
+        const daily = await checkLimit(aiDailyLimiter, userId);
+        if (!daily.ok) {
+            return NextResponse.json(
+                { error: "Daily generation limit reached" },
+                { status: 429, headers: daily.headers }
             );
         }
 
