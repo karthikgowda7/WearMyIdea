@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://user:pass@localhost:5432/wearmyidea
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_dummy
+      CLERK_SECRET_KEY: sk_test_dummy
+      GEMINI_API_KEY: dummy_gemini
+      CLOUDINARY_CLOUD_NAME: dummy_cloud
+      CLOUDINARY_API_KEY: dummy_key
+      CLOUDINARY_API_SECRET: dummy_secret
+      RAZORPAY_KEY_ID: rzp_test_dummy
+      RAZORPAY_KEY_SECRET: dummy_rzp_secret
+      RAZORPAY_WEBHOOK_SECRET: dummy_webhook_secret
+      NEXT_PUBLIC_RAZORPAY_KEY_ID: rzp_test_dummy
+      PRINTROVE_EMAIL: dummy@example.com
+      PRINTROVE_PASSWORD: dummy_password
+      QSTASH_TOKEN: dummy_qstash_token
+      QSTASH_CURRENT_SIGNING_KEY: dummy_current_key
+      QSTASH_NEXT_SIGNING_KEY: dummy_next_key
+      UPSTASH_REDIS_REST_URL: https://dummy.upstash.io
+      UPSTASH_REDIS_REST_TOKEN: dummy_redis_token
+      CRON_SECRET: dummy_cron_secret
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npm run test:coverage

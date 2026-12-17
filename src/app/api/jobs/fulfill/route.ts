@@ -5,6 +5,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { transition } from "@/lib/orderState";
 import { fulfillOrder } from "@/lib/orders";
+import { getRequestId, log } from "@/lib/logger";
 
 const fulfillJobSchema = z.object({
     orderId: z.string().min(1),
@@ -32,6 +33,8 @@ function getReceiver(): Receiver {
  * - Returns 200 on permanent 4xx errors after marking `FULFILLMENT_FAILED`.
  */
 export async function POST(req: Request) {
+    const requestId = getRequestId(req);
+    const start = Date.now();
     try {
         const signature = req.headers.get("upstash-signature");
         if (!signature) {
@@ -109,26 +112,55 @@ export async function POST(req: Request) {
         }
 
         const result = await fulfillOrder(orderId);
+        const attempt = existing.attemptCount + 1;
 
         if (result.outcome === "transient_failure") {
+            log("warn", "fulfill.transient_failure", {
+                requestId,
+                orderId,
+                from: "PROCESSING",
+                to: "PAID",
+                attempt,
+                durationMs: Date.now() - start,
+                errorClass: "transient",
+                error: result.fulfillmentError,
+            });
             // Return 500 so QStash retries with exponential backoff
             return NextResponse.json(
                 { error: result.fulfillmentError },
-                { status: 500 }
+                { status: 500, headers: { "X-Request-Id": requestId } }
             );
         }
 
-        // Both "fulfilled" and "permanent_failure" return 200 so QStash stops retrying
-        return NextResponse.json({
-            ok: true,
-            outcome: result.outcome,
-            printroveOrderId: result.printroveOrderId,
+        log("info", "fulfill.completed", {
+            requestId,
+            orderId,
+            from: "PAID",
+            to: result.status,
+            attempt,
+            durationMs: Date.now() - start,
+            errorClass: result.outcome === "permanent_failure" ? "permanent" : undefined,
         });
+
+        // Both "fulfilled" and "permanent_failure" return 200 so QStash stops retrying
+        return NextResponse.json(
+            {
+                ok: true,
+                outcome: result.outcome,
+                printroveOrderId: result.printroveOrderId,
+            },
+            { headers: { "X-Request-Id": requestId } }
+        );
     } catch (error) {
-        console.error("[jobs/fulfill]", error);
+        log("error", "fulfill.worker_error", {
+            requestId,
+            durationMs: Date.now() - start,
+            errorClass: "transient",
+            error: error instanceof Error ? error.message : String(error),
+        });
         return NextResponse.json(
             { error: "Worker execution failed" },
-            { status: 500 }
+            { status: 500, headers: { "X-Request-Id": requestId } }
         );
     }
 }

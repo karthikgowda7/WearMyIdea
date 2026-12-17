@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { GenerationStatus, OrderStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { enqueueFulfillmentJob, enqueueGenerationJob } from "@/lib/qstash";
+import { getRequestId, log } from "@/lib/logger";
 
 /**
  * GET /api/cron/sweep-stuck-orders
@@ -12,6 +13,8 @@ import { enqueueFulfillmentJob, enqueueGenerationJob } from "@/lib/qstash";
  * using `orderId` as the QStash deduplication ID.
  */
 export async function GET(req: Request) {
+    const requestId = getRequestId(req);
+    const start = Date.now();
     try {
         const cronSecret = process.env.CRON_SECRET;
         if (!cronSecret) {
@@ -96,19 +99,37 @@ export async function GET(req: Request) {
             }
         }
 
-        return NextResponse.json({
-            ok: true,
-            found: stuckOrders.length,
-            enqueued,
-            stuckJobsFound: stuckJobs.length,
+        log("info", "sweeper.completed", {
+            requestId,
+            ordersFound: stuckOrders.length,
+            ordersEnqueued: enqueued,
+            jobsFound: stuckJobs.length,
             jobsRequeued,
             jobsFailed,
+            durationMs: Date.now() - start,
         });
+
+        return NextResponse.json(
+            {
+                ok: true,
+                found: stuckOrders.length,
+                enqueued,
+                stuckJobsFound: stuckJobs.length,
+                jobsRequeued,
+                jobsFailed,
+            },
+            { headers: { "X-Request-Id": requestId } }
+        );
     } catch (error) {
-        console.error("[sweep-stuck-orders]", error);
+        log("error", "sweeper.error", {
+            requestId,
+            durationMs: Date.now() - start,
+            errorClass: "transient",
+            error: error instanceof Error ? error.message : String(error),
+        });
         return NextResponse.json(
             { error: "Sweeper failed" },
-            { status: 500 }
+            { status: 500, headers: { "X-Request-Id": requestId } }
         );
     }
 }

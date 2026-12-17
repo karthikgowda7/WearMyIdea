@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { markOrderPaid } from "@/lib/orders";
 import { enqueueFulfillmentJob } from "@/lib/qstash";
+import { getRequestId, log } from "@/lib/logger";
 
 /**
  * Verifies the `X-Razorpay-Signature` header against the raw request body
@@ -29,6 +30,8 @@ function verifyWebhookSignature(rawBody: string, signature: string, secret: stri
  * Marks the order PAID atomically and enqueues the fulfillment job onto QStash.
  */
 export async function POST(req: Request) {
+    const requestId = getRequestId(req);
+    const start = Date.now();
     try {
         const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
         if (!secret) {
@@ -81,19 +84,39 @@ export async function POST(req: Request) {
 
         // Only the caller that wins CREATED -> PAID enqueues the job
         if (paidResult.found && paidResult.transitioned) {
+            log("info", "webhook.order_paid", {
+                requestId,
+                orderId: paidResult.order.id,
+                from: "CREATED",
+                to: "PAID",
+                durationMs: Date.now() - start,
+            });
             try {
                 await enqueueFulfillmentJob(paidResult.order.id, paidResult.order.id);
             } catch (enqueueErr) {
-                console.error("[razorpay-webhook] QStash enqueue failed:", enqueueErr);
+                log("error", "webhook.enqueue_failed", {
+                    requestId,
+                    orderId: paidResult.order.id,
+                    errorClass: "transient",
+                    error: enqueueErr instanceof Error ? enqueueErr.message : String(enqueueErr),
+                });
             }
         }
 
-        return NextResponse.json({ received: true });
+        return NextResponse.json(
+            { received: true },
+            { headers: { "X-Request-Id": requestId } }
+        );
     } catch (error) {
-        console.error("[razorpay-webhook]", error);
+        log("error", "webhook.error", {
+            requestId,
+            durationMs: Date.now() - start,
+            errorClass: "transient",
+            error: error instanceof Error ? error.message : String(error),
+        });
         return NextResponse.json(
             { error: "Webhook processing failed" },
-            { status: 500 }
+            { status: 500, headers: { "X-Request-Id": requestId } }
         );
     }
 }

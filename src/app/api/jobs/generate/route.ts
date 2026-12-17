@@ -7,6 +7,7 @@ import {
     runDesignGeneration,
     isTransientGenerationError,
 } from "@/lib/generation";
+import { getRequestId, log } from "@/lib/logger";
 
 // Allow up to 60s for Gemini prompt rewrite + Pollinations image fetch + Cloudinary upload.
 // Running inside QStash decouples this long-running work from the user's HTTP request;
@@ -35,7 +36,10 @@ function getReceiver(): Receiver {
  * errors so QStash retries, or marks `FAILED` on permanent 4xx errors).
  */
 export async function POST(req: Request) {
+    const requestId = getRequestId(req);
+    const start = Date.now();
     let jobId: string | null = null;
+    let attempt = 0;
 
     try {
         const signature = req.headers.get("upstash-signature");
@@ -106,9 +110,11 @@ export async function POST(req: Request) {
         if (claimed.count !== 1) {
             return NextResponse.json(
                 { error: "Generation job is already running" },
-                { status: 500 }
+                { status: 500, headers: { "X-Request-Id": requestId } }
             );
         }
+
+        attempt = existing.attemptCount + 1;
 
         const { design, provider } = await runDesignGeneration(
             existing.userId,
@@ -126,22 +132,43 @@ export async function POST(req: Request) {
             },
         });
 
-        return NextResponse.json({
-            ok: true,
-            designId: design.id,
+        log("info", "generate.succeeded", {
+            requestId,
+            jobId,
+            from: "RUNNING",
+            to: "SUCCEEDED",
+            attempt,
             provider,
+            durationMs: Date.now() - start,
         });
+
+        return NextResponse.json(
+            {
+                ok: true,
+                designId: design.id,
+                provider,
+            },
+            { headers: { "X-Request-Id": requestId } }
+        );
     } catch (error) {
         const message =
             error instanceof Error
                 ? error.message
                 : "Design generation failed";
 
-        console.error("[jobs/generate]", message);
-
         if (jobId) {
             const transient = isTransientGenerationError(error);
             if (transient) {
+                log("warn", "generate.transient_failure", {
+                    requestId,
+                    jobId,
+                    from: "RUNNING",
+                    to: "QUEUED",
+                    attempt,
+                    durationMs: Date.now() - start,
+                    errorClass: "transient",
+                    error: message,
+                });
                 // Reset to QUEUED and return 500 so QStash retries
                 await prisma.generationJob.updateMany({
                     where: { id: jobId, status: GenerationStatus.RUNNING },
@@ -150,9 +177,22 @@ export async function POST(req: Request) {
                         error: message,
                     },
                 });
-                return NextResponse.json({ error: message }, { status: 500 });
+                return NextResponse.json(
+                    { error: message },
+                    { status: 500, headers: { "X-Request-Id": requestId } }
+                );
             }
 
+            log("error", "generate.permanent_failure", {
+                requestId,
+                jobId,
+                from: "RUNNING",
+                to: "FAILED",
+                attempt,
+                durationMs: Date.now() - start,
+                errorClass: "permanent",
+                error: message,
+            });
             // Permanent error: mark FAILED and return 200 to stop retrying
             await prisma.generationJob.updateMany({
                 where: { id: jobId, status: GenerationStatus.RUNNING },
@@ -162,9 +202,21 @@ export async function POST(req: Request) {
                     finishedAt: new Date(),
                 },
             });
-            return NextResponse.json({ ok: true, failed: message });
+            return NextResponse.json(
+                { ok: true, failed: message },
+                { headers: { "X-Request-Id": requestId } }
+            );
         }
 
-        return NextResponse.json({ error: message }, { status: 500 });
+        log("error", "generate.worker_error", {
+            requestId,
+            durationMs: Date.now() - start,
+            errorClass: "transient",
+            error: message,
+        });
+        return NextResponse.json(
+            { error: message },
+            { status: 500, headers: { "X-Request-Id": requestId } }
+        );
     }
 }

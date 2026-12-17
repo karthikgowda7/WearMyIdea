@@ -25,22 +25,6 @@ export async function GET() {
             );
         }
 
-        const burst = await checkLimit(aiLimiter, userId);
-        if (!burst.ok) {
-            return NextResponse.json(
-                { error: "Too many requests" },
-                { status: 429, headers: burst.headers }
-            );
-        }
-
-        const daily = await checkLimit(aiDailyLimiter, userId);
-        if (!daily.ok) {
-            return NextResponse.json(
-                { error: "Daily generation limit reached" },
-                { status: 429, headers: daily.headers }
-            );
-        }
-
         const dbUser = await prisma.user.findUnique({
             where: {
                 clerkId: userId,
@@ -190,22 +174,6 @@ export async function DELETE(req: Request) {
             return NextResponse.json(
                 { error: "Unauthorized" },
                 { status: 401 }
-            );
-        }
-
-        const burst = await checkLimit(aiLimiter, userId);
-        if (!burst.ok) {
-            return NextResponse.json(
-                { error: "Too many requests" },
-                { status: 429, headers: burst.headers }
-            );
-        }
-
-        const daily = await checkLimit(aiDailyLimiter, userId);
-        if (!daily.ok) {
-            return NextResponse.json(
-                { error: "Daily generation limit reached" },
-                { status: 429, headers: daily.headers }
             );
         }
 

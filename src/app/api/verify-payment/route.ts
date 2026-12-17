@@ -8,6 +8,7 @@ import { razorpay } from "@/lib/razorpay";
 import { markOrderPaid } from "@/lib/orders";
 import { enqueueFulfillmentJob } from "@/lib/qstash";
 import { paymentLimiter, checkLimit } from "@/lib/rateLimit";
+import { getRequestId, log } from "@/lib/logger";
 
 const verifyPaymentSchema = z.object({
     razorpay_order_id: z.string().min(1),
@@ -49,6 +50,8 @@ function verifyRazorpaySignature(
  *    enqueues a Printrove fulfillment job onto QStash and returns 200 immediately.
  */
 export async function POST(req: Request) {
+    const requestId = getRequestId(req);
+    const start = Date.now();
     try {
         const { userId } = await auth();
         if (!userId) {
@@ -141,25 +144,48 @@ export async function POST(req: Request) {
         }
 
         if (paidResult.transitioned) {
+            log("info", "order.paid", {
+                requestId,
+                orderId: paidResult.order.id,
+                from: "CREATED",
+                to: "PAID",
+                durationMs: Date.now() - start,
+            });
             // Enqueue asynchronously onto QStash (dedup ID = order.id).
             // If enqueueing fails here, the stuck-order sweeper cron recovers it.
             try {
                 await enqueueFulfillmentJob(paidResult.order.id, paidResult.order.id);
             } catch (enqueueErr) {
-                console.error("[verify-payment] QStash enqueue failed:", enqueueErr);
+                log("error", "order.enqueue_failed", {
+                    requestId,
+                    orderId: paidResult.order.id,
+                    errorClass: "transient",
+                    error: enqueueErr instanceof Error ? enqueueErr.message : String(enqueueErr),
+                });
             }
         }
 
-        return NextResponse.json({
-            success: true,
-            order: {
-                id: paidResult.order.id,
-                status: paidResult.order.status,
+        return NextResponse.json(
+            {
+                success: true,
+                order: {
+                    id: paidResult.order.id,
+                    status: paidResult.order.status,
+                },
+                fulfillmentError: paidResult.order.fulfillmentError ?? null,
             },
-            fulfillmentError: paidResult.order.fulfillmentError ?? null,
-        });
+            { headers: { "X-Request-Id": requestId } }
+        );
     } catch (error) {
-        console.error("[verify-payment]", error);
-        return NextResponse.json({ success: false }, { status: 500 });
+        log("error", "verify_payment.error", {
+            requestId,
+            durationMs: Date.now() - start,
+            errorClass: "transient",
+            error: error instanceof Error ? error.message : String(error),
+        });
+        return NextResponse.json(
+            { success: false },
+            { status: 500, headers: { "X-Request-Id": requestId } }
+        );
     }
 }
