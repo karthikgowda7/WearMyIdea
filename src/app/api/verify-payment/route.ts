@@ -1,238 +1,158 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
+import { OrderStatus } from "@prisma/client";
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import {
-    getPrintroveToken,
-    uploadDesignFromUrl,
-    createPrintroveOrder,
-    PrintroveSidePlacement,
-} from "@/lib/printrove";
+import { razorpay } from "@/lib/razorpay";
+import { markOrderPaid, fulfillOrder } from "@/lib/orders";
+
+const verifyPaymentSchema = z.object({
+    razorpay_order_id: z.string().min(1),
+    razorpay_payment_id: z.string().min(1),
+    razorpay_signature: z.string().min(1),
+});
+
+/**
+ * Constant-time HMAC-SHA256 verification for Razorpay Checkout callbacks.
+ */
+function verifyRazorpaySignature(
+    orderId: string,
+    paymentId: string,
+    signature: string
+): boolean {
+    const expectedHex = crypto
+        .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!)
+        .update(`${orderId}|${paymentId}`)
+        .digest("hex");
+
+    const expectedBuf = Buffer.from(expectedHex, "utf8");
+    const actualBuf = Buffer.from(signature, "utf8");
+
+    return (
+        expectedBuf.length === actualBuf.length &&
+        crypto.timingSafeEqual(expectedBuf, actualBuf)
+    );
+}
 
 /**
  * POST /api/verify-payment
  *
- * 1. Verify the Razorpay payment signature
- * 2. Save the order to the database
- * 3. Attempt Printrove fulfillment (design upload → order creation)
- * 4. If Printrove fails (e.g. insufficient credits), save the error but still
- *    return success for the payment — fulfillment can be retried later.
+ * 1. Authenticates caller and validates payload with Zod.
+ * 2. Verifies HMAC-SHA256 signature using `crypto.timingSafeEqual`.
+ * 3. Loads the existing `Order` (created in `create-order`) and checks ownership.
+ * 4. If already `PAID` or later, returns 200 idempotently (no duplicate fulfillment).
+ * 5. Fetches the Razorpay order to confirm amount and status match our DB row.
+ * 6. Atomically transitions `CREATED -> PAID`; only the winning caller runs `fulfillOrder`.
  */
 export async function POST(req: Request) {
     try {
-        /* ── Auth ── */
         const { userId } = await auth();
         if (!userId) {
-            return NextResponse.json(
-                { error: "Unauthorized" },
-                { status: 401 }
-            );
+            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
 
-        const {
-            razorpay_order_id,
-            razorpay_payment_id,
-            razorpay_signature,
-            designId,
-            amount,
-            shipping,
-            color,
-            size,
-            variantId,
-            frontPlacement,
-            backPlacement,
-        } = await req.json();
-
-        /* ── Verify Razorpay signature ── */
-        const expectedSignature = crypto
-            .createHmac(
-                "sha256",
-                process.env.RAZORPAY_KEY_SECRET!
-            )
-            .update(
-                `${razorpay_order_id}|${razorpay_payment_id}`
-            )
-            .digest("hex");
-
-        const isValid =
-            expectedSignature === razorpay_signature;
-
-        if (!isValid) {
+        const body = await req.json();
+        const parsed = verifyPaymentSchema.safeParse(body);
+        if (!parsed.success) {
             return NextResponse.json(
-                { success: false },
+                { success: false, error: "Invalid payment verification payload" },
                 { status: 400 }
             );
         }
 
-        /* ── Save order to DB ── */
-        const order = await prisma.order.create({
-            data: {
-                userId,
-                designId,
-                frontDesignId: frontPlacement?.enabled ? (frontPlacement.designId || designId) : null,
-                backDesignId: backPlacement?.enabled ? (backPlacement.designId || designId) : null,
-                frontDimensions: frontPlacement?.enabled ? frontPlacement.dimensions : null,
-                backDimensions: backPlacement?.enabled ? backPlacement.dimensions : null,
-                razorpayOrderId: razorpay_order_id,
-                razorpayPaymentId: razorpay_payment_id,
-                amount,
-                status: "PAID",
-                customerName: shipping.customerName,
-                phone: shipping.phone,
-                addressLine1: shipping.addressLine1,
-                city: shipping.city,
-                state: shipping.state,
-                pincode: shipping.pincode,
-                color,
-                size,
-                variantId,
-            },
+        const { razorpay_order_id, razorpay_payment_id, razorpay_signature } =
+            parsed.data;
+
+        if (!verifyRazorpaySignature(razorpay_order_id, razorpay_payment_id, razorpay_signature)) {
+            return NextResponse.json(
+                { success: false, error: "Invalid signature" },
+                { status: 400 }
+            );
+        }
+
+        const dbUser = await prisma.user.findUnique({
+            where: { clerkId: userId },
+        });
+        if (!dbUser) {
+            return NextResponse.json({ error: "User not found" }, { status: 404 });
+        }
+
+        const existing = await prisma.order.findUnique({
+            where: { razorpayOrderId: razorpay_order_id },
         });
 
-        /* ── Attempt Printrove fulfillment ── */
-        let fulfillmentError: string | null = null;
-
-        try {
-            // 1. Fetch the design to get its Cloudinary image URL
-            const design =
-                await prisma.design.findUnique({
-                    where: { id: designId },
-                    select: {
-                        imageUrl: true,
-                        prompt: true,
-                    },
-                });
-
-            if (!design?.imageUrl) {
-                throw new Error(
-                    "Design image not found — cannot fulfill order."
-                );
-            }
-
-            // 2. Authenticate with Printrove (uses cached token)
-            const token = await getPrintroveToken();
-
-            // 3. Upload designs to Printrove for enabled sides
-            const designName = `WMI-${order.id.slice(-8)}`;
-            let printroveFrontId: number | null = null;
-            let printroveBackId: number | null = null;
-            const designConfig: { front?: PrintroveSidePlacement; back?: PrintroveSidePlacement } = {};
-
-            const isPlainGarment = !frontPlacement?.enabled && !backPlacement?.enabled;
-
-            if (!isPlainGarment) {
-                if (frontPlacement?.enabled) {
-                    const pFront = await uploadDesignFromUrl(token, design.imageUrl!, `${designName}-F`);
-                    printroveFrontId = pFront.id;
-                    designConfig.front = {
-                        id: pFront.id,
-                        dimensions: frontPlacement.dimensions || { width: 4680, height: 5880, top: 0, left: 0 },
-                    };
-                }
-                if (backPlacement?.enabled) {
-                    // Reuse uploaded front image ID if same design URL, otherwise upload
-                    if (printroveFrontId) {
-                        printroveBackId = printroveFrontId;
-                    } else {
-                        const pBack = await uploadDesignFromUrl(token, design.imageUrl!, `${designName}-B`);
-                        printroveBackId = pBack.id;
-                    }
-                    designConfig.back = {
-                        id: printroveBackId,
-                        dimensions: backPlacement.dimensions || { width: 4680, height: 5880, top: 0, left: 0 },
-                    };
-                }
-            }
-
-            console.log(
-                `[Printrove] Order type: ${isPlainGarment ? "PLAIN (NO PRINT)" : "CUSTOM PRINT"} · frontId=${printroveFrontId}, backId=${printroveBackId}`
+        if (!existing) {
+            return NextResponse.json(
+                { success: false, error: "Order not found" },
+                { status: 404 }
             );
+        }
 
-            // 4. Create the fulfillment order on Printrove
-            //    retail_price = Order.amount (the customer-charged price)
-            const printroveOrder =
-                await createPrintroveOrder(token, {
-                    referenceNumber: `WMI-${order.id}`,
-                    variantId: variantId,
-                    retailPrice: amount,
-                    isPlain: isPlainGarment,
-                    design: isPlainGarment ? undefined : designConfig,
-                    designId: printroveFrontId || printroveBackId || undefined,
-                    customerName:
-                        shipping.customerName,
-                    email: undefined,
-                    phone: shipping.phone,
-                    addressLine1:
-                        shipping.addressLine1,
-                    city: shipping.city,
-                    state: shipping.state,
-                    pincode: shipping.pincode,
-                });
-
-            // 5. Extract the Printrove order ID from the response
-            const printroveOrderId =
-                printroveOrder?.data?.id?.toString() ??
-                printroveOrder?.order?.id?.toString() ??
-                printroveOrder?.id?.toString() ??
-                null;
-
-            console.log(
-                `[Printrove] Order created: id=${printroveOrderId}`
+        if (existing.userId !== dbUser.id) {
+            return NextResponse.json(
+                { success: false, error: "Forbidden" },
+                { status: 403 }
             );
+        }
 
-            // 6. Update our DB with Printrove details
-            await prisma.order.update({
-                where: { id: order.id },
-                data: {
-                    printroveOrderId: printroveOrderId,
-                    printroveDesignId: printroveFrontId || printroveBackId,
-                    printroveFrontDesignId: printroveFrontId,
-                    printroveBackDesignId: printroveBackId,
-                    printroveStatus: "PROCESSING",
-                    status: "PROCESSING",
-                    fulfillmentError: null,
+        // Idempotent replay: already paid (e.g. via webhook or previous request)
+        if (existing.status !== OrderStatus.CREATED) {
+            return NextResponse.json({
+                success: true,
+                order: {
+                    id: existing.id,
+                    status: existing.status,
                 },
-            });
-        } catch (err) {
-            // Fulfillment failed — but payment succeeded.
-            // Save the error so it can be retried later.
-            fulfillmentError =
-                err instanceof Error
-                    ? err.message
-                    : "Unknown Printrove fulfillment error";
-
-            console.error(
-                "[Printrove Fulfillment Error]",
-                fulfillmentError
-            );
-
-            await prisma.order.update({
-                where: { id: order.id },
-                data: {
-                    status: "FULFILLMENT_FAILED",
-                    fulfillmentError,
-                },
+                fulfillmentError: existing.fulfillmentError,
             });
         }
 
-        /* ── Response ── */
+        // Confirm directly with Razorpay that the order is paid and amount matches
+        const rzpOrder = await razorpay.orders.fetch(razorpay_order_id);
+        if (rzpOrder.amount !== existing.amount * 100 || rzpOrder.status !== "paid") {
+            return NextResponse.json(
+                { success: false, error: "Razorpay order status or amount mismatch" },
+                { status: 400 }
+            );
+        }
+
+        const paidResult = await markOrderPaid({
+            razorpayOrderId: razorpay_order_id,
+            razorpayPaymentId: razorpay_payment_id,
+        });
+
+        if (!paidResult.found) {
+            return NextResponse.json(
+                { success: false, error: "Order not found" },
+                { status: 404 }
+            );
+        }
+
+        if (!paidResult.transitioned) {
+            return NextResponse.json({
+                success: true,
+                order: {
+                    id: paidResult.order.id,
+                    status: paidResult.order.status,
+                },
+                fulfillmentError: paidResult.order.fulfillmentError,
+            });
+        }
+
+        // Only the caller that won CREATED -> PAID triggers Printrove fulfillment
+        const fulfillment = await fulfillOrder(paidResult.order.id, OrderStatus.PAID);
+
         return NextResponse.json({
             success: true,
             order: {
-                id: order.id,
-                status: fulfillmentError
-                    ? "FULFILLMENT_FAILED"
-                    : "PROCESSING",
+                id: paidResult.order.id,
+                status: fulfillment.status,
             },
-            // Pass the Printrove error to the frontend so it can display it
-            fulfillmentError,
+            fulfillmentError: fulfillment.fulfillmentError,
         });
     } catch (error) {
-        console.error(error);
-
-        return NextResponse.json(
-            { success: false },
-            { status: 500 }
-        );
+        console.error("[verify-payment]", error);
+        return NextResponse.json({ success: false }, { status: 500 });
     }
 }

@@ -29,6 +29,10 @@ function StatusBadge({ status }: { status: string }) {
     let dotClass = "bg-blue-600";
 
     switch (status) {
+        case "CREATED":
+            bgClass = "bg-gray-100 text-gray-700 border border-gray-200";
+            dotClass = "bg-gray-400";
+            break;
         case "PROCESSING":
             bgClass = "bg-green-50 text-green-700 border border-green-200";
             dotClass = "bg-green-500";
@@ -52,11 +56,13 @@ function StatusBadge({ status }: { status: string }) {
     }
 
     const displayLabel =
-        status === "FULFILLMENT_FAILED"
-            ? "Fulfillment Failed"
-            : status === "PROCESSING"
-              ? "In Production"
-              : status;
+        status === "CREATED"
+            ? "Awaiting Payment"
+            : status === "FULFILLMENT_FAILED"
+              ? "Fulfillment Failed"
+              : status === "PROCESSING"
+                ? "In Production"
+                : status;
 
     return (
         <span
@@ -76,7 +82,7 @@ function OrderProgressTracker({
     status: string;
     trackingNumber?: string;
 }) {
-    if (status === "FULFILLMENT_FAILED") return null;
+    if (status === "FULFILLMENT_FAILED" || status === "CREATED") return null;
 
     let currentStep = 1;
     if (status === "PROCESSING") currentStep = 2;

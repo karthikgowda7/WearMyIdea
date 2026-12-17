@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
+import { OrderStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { transition, ALLOWED_TRANSITIONS } from "@/lib/orderState";
 import { getPrintroveToken, getPrintroveOrderDetails } from "@/lib/printrove";
 
 /**
@@ -30,9 +32,7 @@ export async function GET() {
 
         const orders = await prisma.order.findMany({
             where: {
-                design: {
-                    userId: dbUser.id,
-                },
+                userId: dbUser.id,
             },
             include: {
                 design: {
@@ -64,8 +64,9 @@ export async function GET() {
             const activeOrders = orders.filter(
                 (o) =>
                     o.printroveOrderId &&
-                    o.status !== "DELIVERED" &&
-                    o.status !== "FULFILLMENT_FAILED"
+                    o.status !== OrderStatus.DELIVERED &&
+                    o.status !== OrderStatus.FULFILLMENT_FAILED &&
+                    o.status !== OrderStatus.CREATED
             );
 
             if (activeOrders.length > 0) {
@@ -91,44 +92,52 @@ export async function GET() {
                             pOrder.tracking_code ||
                             null;
 
-                        let newStatus = order.status;
+                        let newStatus: OrderStatus = order.status;
                         if (rawStatus.includes("DELIVER")) {
-                            newStatus = "DELIVERED";
+                            newStatus = OrderStatus.DELIVERED;
                         } else if (
                             rawStatus.includes("SHIP") ||
                             rawStatus.includes("DISPATCH") ||
                             trackingNum
                         ) {
-                            newStatus = "SHIPPED";
+                            newStatus = OrderStatus.SHIPPED;
                         } else if (
                             rawStatus.includes("PROCESS") ||
                             rawStatus.includes("PRINT") ||
                             rawStatus.includes("ACCEPTED")
                         ) {
-                            newStatus = "PROCESSING";
+                            newStatus = OrderStatus.PROCESSING;
                         }
 
-                        if (
-                            newStatus !== order.status ||
-                            (trackingNum &&
-                                trackingNum !== order.trackingNumber)
-                        ) {
+                        const canTransition =
+                            newStatus !== order.status &&
+                            ALLOWED_TRANSITIONS[order.status].includes(newStatus);
+
+                        if (canTransition) {
+                            const updated = await transition(
+                                order.id,
+                                order.status,
+                                newStatus,
+                                {
+                                    printroveStatus: rawStatus || newStatus,
+                                    trackingNumber: trackingNum || order.trackingNumber,
+                                }
+                            );
+                            if (updated) {
+                                order.status = newStatus;
+                                order.printroveStatus = rawStatus || newStatus;
+                                if (trackingNum) order.trackingNumber = trackingNum;
+                            }
+                        } else if (trackingNum && trackingNum !== order.trackingNumber) {
                             await prisma.order.update({
                                 where: { id: order.id },
                                 data: {
-                                    status: newStatus,
-                                    printroveStatus:
-                                        rawStatus || newStatus,
-                                    trackingNumber:
-                                        trackingNum ||
-                                        order.trackingNumber,
+                                    printroveStatus: rawStatus || order.status,
+                                    trackingNumber: trackingNum,
                                 },
                             });
-                            order.status = newStatus;
-                            order.printroveStatus =
-                                rawStatus || newStatus;
-                            if (trackingNum)
-                                order.trackingNumber = trackingNum;
+                            order.printroveStatus = rawStatus || order.status;
+                            order.trackingNumber = trackingNum;
                         }
                     }
                 }
@@ -146,4 +155,3 @@ export async function GET() {
         );
     }
 }
-

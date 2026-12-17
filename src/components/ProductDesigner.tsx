@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import TShirtPreview, { PlacementState } from "./TShirtPreview";
 import { toPrintroveDimensions, PrintDimensions } from "@/lib/printrove-variants";
+import { calculatePrice } from "@/lib/pricing";
 
 export interface DesignPlacementConfig {
     amount: number;
@@ -74,9 +75,12 @@ export default function ProductDesigner({
     const effectiveDpi = Math.round(1024 / maxDimInches);
     const isLowResolution = effectiveDpi < 150;
 
-    /* ── Price computation ── */
+    /* ── Price computation (single source of truth) ── */
     const numSides = (frontPlacement.enabled ? 1 : 0) + (backPlacement.enabled ? 1 : 0);
-    const totalPrice = numSides === 2 ? 649 : numSides === 1 ? 499 : 349;
+    const totalPrice = calculatePrice({
+        hasFront: frontPlacement.enabled,
+        hasBack: backPlacement.enabled,
+    });
 
     function applyPreset(preset: "full" | "center" | "left_chest" | "plain") {
         if (preset === "plain") {

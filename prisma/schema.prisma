@@ -6,6 +6,15 @@ datasource db {
   provider = "postgresql"
 }
 
+enum OrderStatus {
+  CREATED
+  PAID
+  PROCESSING
+  FULFILLMENT_FAILED
+  SHIPPED
+  DELIVERED
+}
+
 model User {
   id            String   @id @default(cuid())
   clerkId       String   @unique
@@ -19,6 +28,7 @@ model User {
   pincode       String?
 
   designs       Design[]
+  orders        Order[]
 
   createdAt     DateTime @default(now())
 }
@@ -29,7 +39,7 @@ model Design {
   prompt         String
   enhancedPrompt String?
 
-  imageUrl       String?
+  imageUrl           String?
 
   cloudinaryPublicId String?
   bgRemovalStatus    String?
@@ -42,33 +52,36 @@ model Design {
   backOrders     Order[] @relation("OrderBackDesign")
 
   createdAt      DateTime @default(now())
+
+  @@index([userId])
 }
 
 model Order {
-  id                String   @id @default(cuid())
+  id                String      @id @default(cuid())
 
-  userId            String?
+  userId            String
+  user              User        @relation(fields: [userId], references: [id])
 
   designId          String
-  design            Design @relation("OrderPrimaryDesign", fields: [designId], references: [id])
+  design            Design      @relation("OrderPrimaryDesign", fields: [designId], references: [id])
 
   frontDesignId     String?
-  frontDesign       Design? @relation("OrderFrontDesign", fields: [frontDesignId], references: [id])
+  frontDesign       Design?     @relation("OrderFrontDesign", fields: [frontDesignId], references: [id])
 
   backDesignId      String?
-  backDesign        Design? @relation("OrderBackDesign", fields: [backDesignId], references: [id])
+  backDesign        Design?     @relation("OrderBackDesign", fields: [backDesignId], references: [id])
 
   frontDimensions   Json?
   backDimensions    Json?
 
-  razorpayOrderId   String
-  razorpayPaymentId String
+  razorpayOrderId   String      @unique
+  razorpayPaymentId String?     @unique
 
   amount            Int
 
-  status            String @default("PAID")
+  status            OrderStatus @default(CREATED)
 
-  createdAt         DateTime @default(now())
+  createdAt         DateTime    @default(now())
 
   customerName      String?
   phone             String?
@@ -90,4 +103,7 @@ model Order {
   variantId         Int?
 
   printroveStatus   String?
+
+  @@index([userId])
+  @@index([designId])
 }

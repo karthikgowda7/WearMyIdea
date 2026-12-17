@@ -329,86 +329,65 @@ export default function StudioPage() {
 
     async function startPayment(designId: string) {
         try {
-            const finalAmount = placementConfig?.amount ?? 499;
+            const response = await fetch("/api/create-order", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    designId,
+                    color: selectedColor,
+                    size: selectedSize,
+                    frontPlacement: placementConfig?.frontPlacement ?? null,
+                    backPlacement: placementConfig?.backPlacement ?? null,
+                    shipping,
+                }),
+            });
 
-            const response = await fetch(
-                "/api/create-order",
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type":
-                            "application/json",
-                    },
-                    body: JSON.stringify({
-                        amount: finalAmount,
-                        designId,
-                        shipping,
-                    }),
-                }
-            );
+            const order = await response.json();
 
-            const order =
-                await response.json();
+            if (!response.ok) {
+                showNotification("error", order?.error || "Failed to create payment order.");
+                return;
+            }
 
-            const razorpay =
-                new window.Razorpay({
-                    key:
-                        process.env
-                            .NEXT_PUBLIC_RAZORPAY_KEY_ID,
+            const razorpay = new window.Razorpay({
+                key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID,
+                amount: order.amount,
+                currency: order.currency,
+                order_id: order.id,
+                name: "WearMyIdea",
+                description: `Custom AI T-Shirt (₹${order.serverAmount})`,
+                handler: async function (rzpResponse: {
+                    razorpay_order_id: string;
+                    razorpay_payment_id: string;
+                    razorpay_signature: string;
+                }) {
+                    const verifyResponse = await fetch("/api/verify-payment", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            razorpay_order_id: rzpResponse.razorpay_order_id,
+                            razorpay_payment_id: rzpResponse.razorpay_payment_id,
+                            razorpay_signature: rzpResponse.razorpay_signature,
+                        }),
+                    });
 
-                    amount: order.amount,
+                    const result = await verifyResponse.json();
 
-                    currency:
-                        order.currency,
-
-                    order_id: order.id,
-
-                    name: "WearMyIdea",
-
-                    description:
-                        "Custom AI T-Shirt",
-
-                    handler: async function (
-                        response: RazorpayResponse
-                    ) {
-                        const verifyResponse =
-                            await fetch(
-                                "/api/verify-payment",
-                                {
-                                    method: "POST",
-                                    headers: {
-                                        "Content-Type":
-                                            "application/json",
-                                    },
-                                    body: JSON.stringify({
-                                        ...response,
-                                        designId,
-                                        amount: finalAmount,
-                                        shipping,
-                                        color: selectedColor,
-                                        size: selectedSize,
-                                        variantId,
-                                        frontPlacement: placementConfig?.frontPlacement,
-                                        backPlacement: placementConfig?.backPlacement,
-                                    }),
-                                }
-                            );
-
-                        const result = await verifyResponse.json();
-
-                        if (result.success && result.fulfillmentError) {
-                            // Payment succeeded but Printrove fulfillment failed
-                            showNotification(
-                                "error",
-                                `Payment successful! However, order fulfillment failed: ${result.fulfillmentError}. Your payment is saved — we'll retry fulfillment automatically.`
-                            );
-                        } else if (result.success) {
-                            showNotification("success", "Payment verified! Your order is being processed and will be shipped soon.");
-                        } else {
-                            showNotification("error", "Payment verification failed. Please contact support.");
-                        }
-                    },
-                });
+                    if (result.success && result.fulfillmentError) {
+                        showNotification(
+                            "error",
+                            `Payment successful! However, order fulfillment failed: ${result.fulfillmentError}. Your payment is saved — you can retry from My Orders.`
+                        );
+                    } else if (result.success) {
+                        showNotification(
+                            "success",
+                            `Payment verified (₹${order.serverAmount})! Your order is being processed and will be shipped soon.`
+                        );
+                    } else {
+                        showNotification("error", result?.error || "Payment verification failed. Please contact support.");
+                    }
+                },
+            });
 
             razorpay.open();
         } catch (error) {
