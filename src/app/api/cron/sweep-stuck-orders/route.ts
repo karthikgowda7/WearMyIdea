@@ -7,7 +7,7 @@ import { getRequestId, log } from "@/lib/logger";
 /**
  * GET /api/cron/sweep-stuck-orders
  *
- * Vercel Cron safety net (every 15 minutes) protected by `CRON_SECRET`.
+ * Vercel Cron safety net (On Hobby this runs daily; on Pro it would run every 15 min.) protected by `CRON_SECRET`.
  * Finds orders stuck in `PAID` for more than 10 minutes (e.g. if the process
  * crashed between marking `PAID` and publishing to QStash) and re-enqueues them
  * using `orderId` as the QStash deduplication ID.
