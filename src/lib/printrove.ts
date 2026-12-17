@@ -4,6 +4,8 @@ import {
 } from "./printrove-variants";
 import { redis } from "@/lib/redis";
 
+const PRINT_TYPE = "DTG";
+
 /**
  * Typed Printrove HTTP error so the QStash worker can classify
  * transient failures (429 / 5xx -> retry) vs permanent 4xx validation errors.
@@ -191,6 +193,7 @@ export async function createPrintroveOrder(
         product_id: number;
         quantity: number;
         is_plain: boolean;
+        print_type: string;
         design?: {
             front?: PrintroveSidePlacement;
             back?: PrintroveSidePlacement;
@@ -201,6 +204,7 @@ export async function createPrintroveOrder(
         product_id: input.variantId,
         quantity: 1,
         is_plain: isPlainOrder,
+        print_type: PRINT_TYPE,
     };
 
     if (!isPlainOrder) {
