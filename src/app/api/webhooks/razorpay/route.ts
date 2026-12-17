@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
-import { OrderStatus } from "@prisma/client";
-import { markOrderPaid, fulfillOrder } from "@/lib/orders";
+import { markOrderPaid } from "@/lib/orders";
+import { enqueueFulfillmentJob } from "@/lib/qstash";
 
 /**
  * Verifies the `X-Razorpay-Signature` header against the raw request body
@@ -26,8 +26,7 @@ function verifyWebhookSignature(rawBody: string, signature: string, secret: stri
  * POST /api/webhooks/razorpay
  *
  * Public backup path for Razorpay `payment.captured` / `order.paid` events.
- * Handles cases where the customer closes the browser tab before the client
- * checkout callback finishes calling `/api/verify-payment`.
+ * Marks the order PAID atomically and enqueues the fulfillment job onto QStash.
  */
 export async function POST(req: Request) {
     try {
@@ -80,9 +79,13 @@ export async function POST(req: Request) {
             razorpayPaymentId,
         });
 
-        // Only the caller that wins CREATED -> PAID runs fulfillment
+        // Only the caller that wins CREATED -> PAID enqueues the job
         if (paidResult.found && paidResult.transitioned) {
-            await fulfillOrder(paidResult.order.id, OrderStatus.PAID);
+            try {
+                await enqueueFulfillmentJob(paidResult.order.id, paidResult.order.id);
+            } catch (enqueueErr) {
+                console.error("[razorpay-webhook] QStash enqueue failed:", enqueueErr);
+            }
         }
 
         return NextResponse.json({ received: true });

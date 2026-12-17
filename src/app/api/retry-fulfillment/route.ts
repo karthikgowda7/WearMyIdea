@@ -4,7 +4,7 @@ import { OrderStatus } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { transition } from "@/lib/orderState";
-import { fulfillOrder } from "@/lib/orders";
+import { enqueueFulfillmentJob } from "@/lib/qstash";
 
 const retrySchema = z.object({
     orderId: z.string().min(1, "orderId is required"),
@@ -13,13 +13,9 @@ const retrySchema = z.object({
 /**
  * POST /api/retry-fulfillment
  *
- * Retries Printrove fulfillment for a `FULFILLMENT_FAILED` order.
- *
- * Guards:
- * - Auth + DB user ownership check (`order.userId === dbUser.id`).
- * - Rejects already-fulfilled orders (`printroveOrderId` set) with 409.
- * - Atomically claims the retry via `transition(id, FULFILLMENT_FAILED, PROCESSING)`
- *   to prevent concurrent double-click duplicate orders (returns 409 if lost).
+ * Retries Printrove fulfillment for a `FULFILLMENT_FAILED` order by claiming
+ * `FULFILLMENT_FAILED -> PAID` atomically and enqueueing a QStash job
+ * (dedup ID = `${orderId}-retry-${attemptCount}`).
  */
 export async function POST(req: Request) {
     try {
@@ -79,11 +75,15 @@ export async function POST(req: Request) {
             );
         }
 
-        // Atomic claim prevents concurrent double-clicks from placing duplicate Printrove orders
+        // Atomic claim prevents concurrent double-clicks from enqueueing duplicate retries
         const claimed = await transition(
             order.id,
             OrderStatus.FULFILLMENT_FAILED,
-            OrderStatus.PROCESSING
+            OrderStatus.PAID,
+            {
+                fulfillmentError: null,
+                paidAt: new Date(),
+            }
         );
 
         if (!claimed) {
@@ -93,22 +93,11 @@ export async function POST(req: Request) {
             );
         }
 
-        const result = await fulfillOrder(order.id, OrderStatus.PROCESSING);
-
-        if (result.status === OrderStatus.FULFILLMENT_FAILED) {
-            return NextResponse.json(
-                {
-                    success: false,
-                    error: result.fulfillmentError,
-                },
-                { status: 502 }
-            );
-        }
+        await enqueueFulfillmentJob(order.id, `${order.id}-retry-${order.attemptCount}`);
 
         return NextResponse.json({
             success: true,
-            message: "Fulfillment retried successfully!",
-            printroveOrderId: result.printroveOrderId,
+            message: "Fulfillment retry queued! Your order will be processed shortly.",
         });
     } catch (error) {
         console.error("[retry-fulfillment]", error);

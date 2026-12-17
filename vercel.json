@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/sweep-stuck-orders",
+      "schedule": "*/15 * * * *"
+    }
+  ]
+}

@@ -1,7 +1,8 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
-// Public routes include "/", Clerk auth routes, and "/api/webhooks/razorpay"
-// (which is verified via HMAC X-Razorpay-Signature instead of Clerk JWTs).
+// Public routes include "/", Clerk auth routes, "/api/webhooks/razorpay"
+// (verified via X-Razorpay-Signature), "/api/jobs/(.*)" (verified via
+// Upstash-Signature), and "/api/cron/(.*)" (verified via CRON_SECRET).
 const isProtectedRoute = createRouteMatcher([
     "/studio(.*)",
     "/orders(.*)",

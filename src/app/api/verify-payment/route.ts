@@ -5,7 +5,8 @@ import { OrderStatus } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { razorpay } from "@/lib/razorpay";
-import { markOrderPaid, fulfillOrder } from "@/lib/orders";
+import { markOrderPaid } from "@/lib/orders";
+import { enqueueFulfillmentJob } from "@/lib/qstash";
 
 const verifyPaymentSchema = z.object({
     razorpay_order_id: z.string().min(1),
@@ -40,10 +41,11 @@ function verifyRazorpaySignature(
  *
  * 1. Authenticates caller and validates payload with Zod.
  * 2. Verifies HMAC-SHA256 signature using `crypto.timingSafeEqual`.
- * 3. Loads the existing `Order` (created in `create-order`) and checks ownership.
- * 4. If already `PAID` or later, returns 200 idempotently (no duplicate fulfillment).
+ * 3. Loads the existing `Order` and checks ownership.
+ * 4. If already `PAID` or later, returns 200 idempotently.
  * 5. Fetches the Razorpay order to confirm amount and status match our DB row.
- * 6. Atomically transitions `CREATED -> PAID`; only the winning caller runs `fulfillOrder`.
+ * 6. Atomically transitions `CREATED -> PAID`; only the winning caller
+ *    enqueues a Printrove fulfillment job onto QStash and returns 200 immediately.
  */
 export async function POST(req: Request) {
     try {
@@ -129,27 +131,23 @@ export async function POST(req: Request) {
             );
         }
 
-        if (!paidResult.transitioned) {
-            return NextResponse.json({
-                success: true,
-                order: {
-                    id: paidResult.order.id,
-                    status: paidResult.order.status,
-                },
-                fulfillmentError: paidResult.order.fulfillmentError,
-            });
+        if (paidResult.transitioned) {
+            // Enqueue asynchronously onto QStash (dedup ID = order.id).
+            // If enqueueing fails here, the stuck-order sweeper cron recovers it.
+            try {
+                await enqueueFulfillmentJob(paidResult.order.id, paidResult.order.id);
+            } catch (enqueueErr) {
+                console.error("[verify-payment] QStash enqueue failed:", enqueueErr);
+            }
         }
-
-        // Only the caller that won CREATED -> PAID triggers Printrove fulfillment
-        const fulfillment = await fulfillOrder(paidResult.order.id, OrderStatus.PAID);
 
         return NextResponse.json({
             success: true,
             order: {
                 id: paidResult.order.id,
-                status: fulfillment.status,
+                status: paidResult.order.status,
             },
-            fulfillmentError: fulfillment.fulfillmentError,
+            fulfillmentError: paidResult.order.fulfillmentError ?? null,
         });
     } catch (error) {
         console.error("[verify-payment]", error);

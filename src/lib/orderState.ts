@@ -5,19 +5,22 @@ import { prisma } from "@/lib/prisma";
  * Explicit order lifecycle state machine.
  *
  * CREATED ──▶ PAID ──▶ PROCESSING ──▶ SHIPPED ──▶ DELIVERED
- *               │          │
- *               ▼          ▼
- *         FULFILLMENT_FAILED ──(retry)──▶ PROCESSING
+ *               ▲ │        │  ▲
+ *               │ ▼        ▼  │ (transient failure resets to PAID for QStash retry)
+ *               └─┴── FULFILLMENT_FAILED
+ *                       │
+ *                       └──(manual retry)──▶ PAID ──(enqueued to QStash)──▶ PROCESSING
  */
 export const ALLOWED_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
     [OrderStatus.CREATED]: [OrderStatus.PAID],
     [OrderStatus.PAID]: [OrderStatus.PROCESSING, OrderStatus.FULFILLMENT_FAILED],
     [OrderStatus.PROCESSING]: [
+        OrderStatus.PAID,
         OrderStatus.SHIPPED,
         OrderStatus.DELIVERED,
         OrderStatus.FULFILLMENT_FAILED,
     ],
-    [OrderStatus.FULFILLMENT_FAILED]: [OrderStatus.PROCESSING],
+    [OrderStatus.FULFILLMENT_FAILED]: [OrderStatus.PAID, OrderStatus.PROCESSING],
     [OrderStatus.SHIPPED]: [OrderStatus.DELIVERED],
     [OrderStatus.DELIVERED]: [],
 };

@@ -3,6 +3,20 @@ import {
     PRINTROVE_PRINT_HEIGHT,
 } from "./printrove-variants";
 
+/**
+ * Typed Printrove HTTP error so the QStash worker can classify
+ * transient failures (429 / 5xx -> retry) vs permanent 4xx validation errors.
+ */
+export class PrintroveApiError extends Error {
+    public readonly status: number;
+
+    constructor(message: string, status: number) {
+        super(message);
+        this.name = "PrintroveApiError";
+        this.status = status;
+    }
+}
+
 // ── Token caching ──────────────────────────────────────────────────────────
 // Printrove tokens are long-lived (~1 year) but we cache for 1 hour
 // to avoid hitting the auth endpoint on every API call.
@@ -32,8 +46,9 @@ export async function getPrintroveToken(): Promise<string> {
 
     if (!response.ok) {
         const text = await response.text().catch(() => "");
-        throw new Error(
-            `Printrove auth failed (${response.status}): ${text}`
+        throw new PrintroveApiError(
+            `Printrove auth failed (${response.status}): ${text}`,
+            response.status
         );
     }
 
@@ -76,8 +91,9 @@ export async function uploadDesignFromUrl(
             data?.message ||
             data?.error ||
             JSON.stringify(data);
-        throw new Error(
-            `Printrove design upload failed (${response.status}): ${errorMsg}`
+        throw new PrintroveApiError(
+            `Printrove design upload failed (${response.status}): ${errorMsg}`,
+            response.status
         );
     }
 
@@ -246,8 +262,9 @@ export async function createPrintroveOrder(
             errorMsg = JSON.stringify(data);
         }
 
-        throw new Error(
-            `Printrove order failed (${response.status}): ${errorMsg}`
+        throw new PrintroveApiError(
+            `Printrove order failed (${response.status}): ${errorMsg}`,
+            response.status
         );
     }
 

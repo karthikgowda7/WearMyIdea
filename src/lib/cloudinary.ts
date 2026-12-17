@@ -26,7 +26,7 @@ cloudinary.config({
 export async function uploadImageFromUrl(
     imageUrl: string | string[],
     fallbackUrl?: string
-): Promise<{ url: string; publicId: string }> {
+): Promise<{ url: string; publicId: string; sourceUrl: string }> {
     const urlsToTry: string[] = Array.isArray(imageUrl)
         ? [...imageUrl]
         : [imageUrl];
@@ -37,6 +37,7 @@ export async function uploadImageFromUrl(
 
     let lastError: Error | null = null;
     let response: Response | null = null;
+    let succeededUrl = "";
 
     for (const url of urlsToTry) {
         try {
@@ -60,6 +61,7 @@ export async function uploadImageFromUrl(
 
             if (res.ok) {
                 response = res;
+                succeededUrl = url;
                 console.log("Successfully fetched image from Pollinations.");
                 break;
             } else {
@@ -106,7 +108,7 @@ export async function uploadImageFromUrl(
 
     // Return immediately — Pixelz processes asynchronously on Cloudinary's side.
     // The client will poll /api/design-bg-status to check when it's done.
-    return { url: result.secure_url, publicId: result.public_id };
+    return { url: result.secure_url, publicId: result.public_id, sourceUrl: succeededUrl };
 }
 
 export default cloudinary;

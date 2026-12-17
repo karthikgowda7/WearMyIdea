@@ -6,6 +6,7 @@ import {
     uploadDesignFromUrl,
     createPrintroveOrder,
     PrintroveSidePlacement,
+    PrintroveApiError,
 } from "@/lib/printrove";
 import { PRINTROVE_PRINT_WIDTH, PRINTROVE_PRINT_HEIGHT } from "@/lib/printrove-variants";
 
@@ -17,11 +18,39 @@ interface PrintDimensionsJson {
 }
 
 /**
- * Atomically marks a CREATED order as PAID and records `razorpayPaymentId`.
+ * Classifies an error as transient (retryable by QStash) vs permanent (4xx validation).
+ * - Network / fetch / timeout errors -> transient
+ * - HTTP 429 or 5xx from Printrove -> transient
+ * - HTTP 4xx (except 429) or missing required order fields -> permanent
+ */
+export function isTransientFulfillmentError(err: unknown): boolean {
+    if (err instanceof PrintroveApiError) {
+        return err.status === 429 || err.status >= 500;
+    }
+    if (err instanceof Error) {
+        if (err.name === "AbortError" || err.name === "TimeoutError" || err.name === "TypeError") {
+            return true;
+        }
+        const msg = err.message.toLowerCase();
+        if (
+            msg.includes("fetch failed") ||
+            msg.includes("network") ||
+            msg.includes("timeout") ||
+            msg.includes("econnreset") ||
+            msg.includes("etimedout")
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Atomically marks a CREATED order as PAID and records `razorpayPaymentId` + `paidAt`.
  *
  * Idempotent: if the order is already PAID or beyond (e.g. a concurrent
  * webhook + verify-payment call), `transitioned` is `false` so the caller
- * knows NOT to trigger duplicate fulfillment.
+ * knows NOT to enqueue a duplicate fulfillment job.
  */
 export async function markOrderPaid(params: {
     razorpayOrderId: string;
@@ -47,11 +76,13 @@ export async function markOrderPaid(params: {
         existing.id,
         OrderStatus.CREATED,
         OrderStatus.PAID,
-        { razorpayPaymentId: params.razorpayPaymentId }
+        {
+            razorpayPaymentId: params.razorpayPaymentId,
+            paidAt: new Date(),
+        }
     );
 
     if (!won) {
-        // Another concurrent request (webhook or verify-payment) won the race.
         const latest = await prisma.order.findUnique({
             where: { id: existing.id },
         });
@@ -73,23 +104,36 @@ export async function markOrderPaid(params: {
     };
 }
 
+export type FulfillOrderResult =
+    | {
+          outcome: "fulfilled";
+          status: typeof OrderStatus.PROCESSING;
+          printroveOrderId: string | null;
+          fulfillmentError: null;
+      }
+    | {
+          outcome: "transient_failure";
+          status: typeof OrderStatus.PAID;
+          printroveOrderId: null;
+          fulfillmentError: string;
+      }
+    | {
+          outcome: "permanent_failure";
+          status: typeof OrderStatus.FULFILLMENT_FAILED;
+          printroveOrderId: null;
+          fulfillmentError: string;
+      };
+
 /**
- * Runs Printrove fulfillment (design upload -> Printrove order creation) in an
- * isolated error block.
+ * Executes Printrove fulfillment for an order that has already been claimed
+ * into `PROCESSING` status by the QStash worker.
  *
- * - `expectedStatus` is `PAID` on initial checkout, or `PROCESSING` when
- *   `retry-fulfillment` already claimed the order atomically.
- * - On failure, transitions the order to `FULFILLMENT_FAILED` and persists
- *   `fulfillmentError` so it can be retried safely later.
+ * - On success: persists `printroveOrderId` and keeps status `PROCESSING`.
+ * - On transient error (5xx / 429 / network / timeout): resets status back to `PAID`
+ *   so the next QStash retry can re-claim it cleanly.
+ * - On permanent error (4xx validation / missing design): transitions to `FULFILLMENT_FAILED`.
  */
-export async function fulfillOrder(
-    orderId: string,
-    expectedStatus: OrderStatus = OrderStatus.PAID
-): Promise<{
-    status: OrderStatus;
-    printroveOrderId: string | null;
-    fulfillmentError: string | null;
-}> {
+export async function fulfillOrder(orderId: string): Promise<FulfillOrderResult> {
     try {
         const order = await prisma.order.findUnique({
             where: { id: orderId },
@@ -160,7 +204,6 @@ export async function fulfillOrder(
             if (hasBack) {
                 if (!printroveBackId) {
                     if (printroveFrontId) {
-                        // Reuse already-uploaded design ID for the same artwork URL
                         printroveBackId = printroveFrontId;
                     } else {
                         const uploaded = await uploadDesignFromUrl(
@@ -202,31 +245,20 @@ export async function fulfillOrder(
             printroveOrder?.id?.toString() ??
             null;
 
-        const metadata = {
-            printroveOrderId,
-            printroveDesignId: printroveFrontId || printroveBackId,
-            printroveFrontDesignId: printroveFrontId,
-            printroveBackDesignId: printroveBackId,
-            printroveStatus: "PROCESSING",
-            fulfillmentError: null,
-        };
-
-        if (expectedStatus === OrderStatus.PAID) {
-            await transition(
-                order.id,
-                OrderStatus.PAID,
-                OrderStatus.PROCESSING,
-                metadata
-            );
-        } else {
-            // Retry already claimed `FULFILLMENT_FAILED -> PROCESSING` atomically.
-            await prisma.order.update({
-                where: { id: order.id },
-                data: metadata,
-            });
-        }
+        await prisma.order.update({
+            where: { id: order.id },
+            data: {
+                printroveOrderId,
+                printroveDesignId: printroveFrontId || printroveBackId,
+                printroveFrontDesignId: printroveFrontId,
+                printroveBackDesignId: printroveBackId,
+                printroveStatus: "PROCESSING",
+                fulfillmentError: null,
+            },
+        });
 
         return {
+            outcome: "fulfilled",
             status: OrderStatus.PROCESSING,
             printroveOrderId,
             fulfillmentError: null,
@@ -237,16 +269,34 @@ export async function fulfillOrder(
                 ? err.message
                 : "Unknown Printrove fulfillment error";
 
-        console.error("[Printrove Fulfillment Error]", fulfillmentError);
+        const transient = isTransientFulfillmentError(err);
+        console.error(
+            `[Printrove Fulfillment ${transient ? "Transient" : "Permanent"} Error]`,
+            fulfillmentError
+        );
 
+        if (transient) {
+            // Reset to PAID so QStash's next retry can claim PAID -> PROCESSING again
+            await transition(orderId, OrderStatus.PROCESSING, OrderStatus.PAID, {
+                fulfillmentError,
+            });
+            return {
+                outcome: "transient_failure",
+                status: OrderStatus.PAID,
+                printroveOrderId: null,
+                fulfillmentError,
+            };
+        }
+
+        // Permanent 4xx error: stop retrying and mark FULFILLMENT_FAILED
         await transition(
             orderId,
-            expectedStatus,
+            OrderStatus.PROCESSING,
             OrderStatus.FULFILLMENT_FAILED,
             { fulfillmentError }
         );
-
         return {
+            outcome: "permanent_failure",
             status: OrderStatus.FULFILLMENT_FAILED,
             printroveOrderId: null,
             fulfillmentError,

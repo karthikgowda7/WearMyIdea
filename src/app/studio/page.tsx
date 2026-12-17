@@ -64,7 +64,14 @@ export default function StudioPage() {
 
 
     const [prompt, setPrompt] = useState("");
-    const [loading, setLoading] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+    const [activeJob, setActiveJob] = useState<{
+        jobId: string;
+        status: "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED";
+        error?: string | null;
+        prompt?: string;
+    } | null>(null);
+    const loading = submitting || activeJob?.status === "QUEUED" || activeJob?.status === "RUNNING";
     const [designs, setDesigns] = useState<Design[]>([]);
     const [designsLoading, setDesignsLoading] = useState(true);
     const [selectedDesignId, setSelectedDesignId] = useState<string | null>(null);
@@ -186,10 +193,101 @@ export default function StudioPage() {
         }
     }, [pollBgRemoval]);
 
+    const ACTIVE_JOB_KEY = "wearmyidea_active_generation_job";
+    const unmountedRef = useRef(false);
+    const activePollJobIdRef = useRef<string | null>(null);
+
+    const pollGenerationJob = useCallback(async (jobId: string, submittedPrompt?: string) => {
+        if (activePollJobIdRef.current === jobId) return;
+        activePollJobIdRef.current = jobId;
+
+        try {
+            // Poll every 2s up to 3 minutes (90 attempts)
+            for (let i = 0; i < 90; i++) {
+                if (unmountedRef.current || activePollJobIdRef.current !== jobId) return;
+
+                try {
+                    const res = await fetch(`/api/generate-design/jobs/${jobId}`, {
+                        cache: "no-store",
+                    });
+
+                    if (res.status === 404 || res.status === 403) {
+                        localStorage.removeItem(ACTIVE_JOB_KEY);
+                        setActiveJob(null);
+                        return;
+                    }
+
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (unmountedRef.current) return;
+
+                        if (data.status === "QUEUED" || data.status === "RUNNING") {
+                            setActiveJob((prev) => ({
+                                jobId,
+                                status: data.status,
+                                prompt: prev?.prompt ?? submittedPrompt,
+                            }));
+                        } else if (data.status === "SUCCEEDED") {
+                            localStorage.removeItem(ACTIVE_JOB_KEY);
+                            setActiveJob({
+                                jobId,
+                                status: "SUCCEEDED",
+                                prompt: submittedPrompt,
+                            });
+                            await loadDesigns();
+                            setPrompt("");
+                            showNotification("success", "Design generated!");
+                            return;
+                        } else if (data.status === "FAILED") {
+                            localStorage.removeItem(ACTIVE_JOB_KEY);
+                            setActiveJob({
+                                jobId,
+                                status: "FAILED",
+                                error: data.error || "Design generation failed.",
+                                prompt: submittedPrompt,
+                            });
+                            return;
+                        }
+                    }
+                } catch {
+                    // Transient network error — keep polling until timeout
+                }
+
+                await new Promise((r) => setTimeout(r, 2_000));
+            }
+
+            // 3-minute polling timeout reached
+            if (!unmountedRef.current) {
+                localStorage.removeItem(ACTIVE_JOB_KEY);
+                setActiveJob({
+                    jobId,
+                    status: "FAILED",
+                    error: "Generation timed out after 3 minutes. Please retry.",
+                    prompt: submittedPrompt,
+                });
+            }
+        } finally {
+            if (activePollJobIdRef.current === jobId) {
+                activePollJobIdRef.current = null;
+            }
+        }
+    }, [loadDesigns]);
+
     useEffect(() => {
+        unmountedRef.current = false;
         loadDesigns();
         loadProfile();
-    }, [loadDesigns, loadProfile]);
+
+        const savedJobId = localStorage.getItem(ACTIVE_JOB_KEY);
+        if (savedJobId) {
+            setActiveJob({ jobId: savedJobId, status: "QUEUED" });
+            pollGenerationJob(savedJobId);
+        }
+
+        return () => {
+            unmountedRef.current = true;
+        };
+    }, [loadDesigns, loadProfile, pollGenerationJob]);
 
     useEffect(() => {
         const script = document.createElement("script");
@@ -206,36 +304,38 @@ export default function StudioPage() {
         };
     }, []);
 
-    async function handleGenerate() {
-        if (!prompt.trim()) return;
+    async function handleGenerate(overridePrompt?: string) {
+        const promptToSubmit = (overridePrompt ?? prompt).trim();
+        if (!promptToSubmit) return;
 
         try {
-            setLoading(true);
+            setSubmitting(true);
+            setActiveJob(null);
             const response = await fetch("/api/generate-design", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ prompt }),
+                body: JSON.stringify({ prompt: promptToSubmit }),
             });
 
             const data = await response.json();
 
-            if (!response.ok) {
-                showNotification("error", data?.error || "Failed to generate design.");
+            if (!response.ok || !data?.jobId) {
+                showNotification("error", data?.error || "Failed to queue design generation.");
                 return;
             }
 
-            await loadDesigns();
-            setPrompt("");
-
-            // Start polling for the newly generated design's bg removal
-            if (data.bgRemovalStatus === "pending" && data.id) {
-                pollBgRemoval(data.id);
-            }
+            localStorage.setItem(ACTIVE_JOB_KEY, data.jobId);
+            setActiveJob({
+                jobId: data.jobId,
+                status: "QUEUED",
+                prompt: promptToSubmit,
+            });
+            pollGenerationJob(data.jobId, promptToSubmit);
         } catch (error) {
             console.error(error);
-            showNotification("error", "Failed to generate design. Please try again.");
+            showNotification("error", "Failed to start design generation. Please try again.");
         } finally {
-            setLoading(false);
+            setSubmitting(false);
         }
     }
 
@@ -484,11 +584,16 @@ export default function StudioPage() {
                             Be descriptive — the more detail, the better the result.
                         </p>
                         <button
-                            onClick={handleGenerate}
+                            onClick={() => handleGenerate()}
                             disabled={loading || !prompt.trim()}
                             className="rounded-lg bg-black px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                            {loading ? (
+                            {activeJob?.status === "QUEUED" ? (
+                                <span className="flex items-center gap-2">
+                                    <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                                    Queued…
+                                </span>
+                            ) : loading ? (
                                 <span className="flex items-center gap-2">
                                     <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white" />
                                     Generating…
@@ -500,16 +605,48 @@ export default function StudioPage() {
                     </div>
                 </div>
 
-                {/* ── Skeleton while generating ── */}
-                {loading && (
-                    <div className="mt-8">
-                        <div className="animate-pulse rounded-xl border border-gray-200 bg-gray-50">
-                            <div className="aspect-square w-full rounded-t-xl bg-gray-200" />
-                            <div className="p-4">
-                                <div className="h-4 w-3/4 rounded bg-gray-200" />
-                                <div className="mt-2 h-3 w-1/3 rounded bg-gray-200" />
+                {/* ── Async Job Status Card ── */}
+                {activeJob && (
+                    <div className="mt-6">
+                        {activeJob.status === "FAILED" ? (
+                            <div className="flex items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-700">
+                                <div>
+                                    <p className="font-semibold">Generation Failed</p>
+                                    <p className="mt-0.5 text-xs text-red-600">
+                                        {activeJob.error || "An error occurred while generating your design."}
+                                    </p>
+                                </div>
+                                <button
+                                    onClick={() => handleGenerate(activeJob.prompt || prompt)}
+                                    className="flex-shrink-0 rounded-lg border border-red-200 bg-white px-4 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-100"
+                                >
+                                    Retry
+                                </button>
                             </div>
-                        </div>
+                        ) : activeJob.status === "SUCCEEDED" ? (
+                            <div className="flex items-center justify-between rounded-xl border border-green-200 bg-green-50 px-5 py-3 text-xs font-semibold text-green-700">
+                                <span>✓ Done! Your new design is ready below.</span>
+                                <button
+                                    onClick={() => setActiveJob(null)}
+                                    className="text-green-600 hover:text-green-800"
+                                >
+                                    ✕
+                                </button>
+                            </div>
+                        ) : (
+                            <div className="animate-pulse rounded-xl border border-gray-200 bg-gray-50">
+                                <div className="flex aspect-square w-full flex-col items-center justify-center gap-2 rounded-t-xl bg-gray-200/70 text-gray-600">
+                                    <div className="h-6 w-6 animate-spin rounded-full border-2 border-gray-400 border-t-black" />
+                                    <span className="text-xs font-semibold uppercase tracking-wider">
+                                        {activeJob.status === "QUEUED" ? "Queued…" : "Generating…"}
+                                    </span>
+                                </div>
+                                <div className="p-4">
+                                    <div className="h-4 w-3/4 rounded bg-gray-200" />
+                                    <div className="mt-2 h-3 w-1/3 rounded bg-gray-200" />
+                                </div>
+                            </div>
+                        )}
                     </div>
                 )}
 
